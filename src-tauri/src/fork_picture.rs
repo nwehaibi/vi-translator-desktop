@@ -1547,6 +1547,24 @@ mod tests {
     }
 
     #[test]
+    fn fork_picture_counts_a_change_of_the_cut_only_when_it_changes() {
+        // the capture asks every second, and on each frame of a new size: the same cut is no change
+        let mut st = State::new();
+        let p = Placed { x: 2, y: 58, w: 1920, h: 1080, missing: 0, kind: FrameKind::Window };
+        for _ in 0..3600 {
+            st.set_crop(p, (1924, 1140));
+        }
+        assert_eq!(st.changes.crop, 1);
+        assert_eq!(st.crop_for((1924, 1140)), Some(p.crop((1924, 1140))));
+        assert_eq!(st.crop_for((2564, 1580)), None, "no cut of this copy's for a frame of another size");
+        // the window at another size and back: two changes, no more
+        let q = Placed { x: 2, y: 58, w: 2560, h: 1520, ..p };
+        st.set_crop(q, (2564, 1580));
+        st.set_crop(p, (1924, 1140));
+        assert_eq!(st.changes.crop, 3);
+    }
+
+    #[test]
     fn fork_picture_only_cuts_the_apps_own_frames() {
         // another capture's frames (the still for choosing a part: a Shared of its own) are never cut here
         let main = Shared::default();
@@ -1603,7 +1621,8 @@ mod windows_tests {
             // the capture on a thread of its own; this one runs the window's messages (it paints itself)
             let t = title.to_string();
             let grab = std::thread::spawn(move || crate::capture::grab_once(&t));
-            let end = Instant::now() + Duration::from_secs(10);
+            // (the capture asks Windows for borderless capture first: up to 3 s; then up to 5 s for a frame)
+            let end = Instant::now() + Duration::from_secs(20);
             let mut msg = MSG::default();
             while !grab.is_finished() && Instant::now() < end {
                 while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
