@@ -331,6 +331,7 @@ impl Shared {
         if w == 0 || h == 0 || rgba.len() < w as usize * h as usize * 4 {
             return;
         }
+        crate::fork_picture::note_raw(self, w, h); // fork: the Xbox window's 1920 × 1080 picture (its cut for this frame's size)
         let crop = *self.source_crop.lock().unwrap();
         let (w, h, rgba) = match crop {
             Some(c) => match crop_rgba(&rgba, w, h, c) {
@@ -517,6 +518,8 @@ pub fn run_manager(shared: Arc<Shared>, cfg: Arc<Mutex<Config>>) {
         let is_window = !want.starts_with(crate::obs::PREFIX) && !want.starts_with(crate::device::PREFIX) && !want.starts_with(crate::ps5::PREFIX)
             && !want.starts_with(crate::xbox_native::PREFIX);
         shared.reading_screen.store(screen.is_some(), Ordering::Relaxed);
+        // fork: the Xbox window's 1920 × 1080 picture: its cut while that switch is on (fork_picture.rs)
+        let source_crop = crate::fork_picture::source_crop(&shared, &want, source_crop);
         // (a part of the picture only for a window or a screen: a card's or OBS's picture is the game already)
         *shared.source_crop.lock().unwrap() = if is_window { source_crop } else { None };
         // The overlays' window or screen: the one the player chose, else the source's (none for a
@@ -534,6 +537,7 @@ pub fn run_manager(shared: Arc<Shared>, cfg: Arc<Mutex<Config>>) {
             *shared.overlay_screen.lock().unwrap() = None;
             *shared.overlay_crop.lock().unwrap() = overlay_crop;
         }
+        crate::fork_picture::overlay_crop(&shared, &overlay_window); // fork: (the Arabic over that window: all of its inner area)
         // An OBS source ("obs:<name>"): OBS hands us snapshots of it
         if let Some(name) = want.strip_prefix(crate::obs::PREFIX) {
             if let Some((_, c)) = active.take() {

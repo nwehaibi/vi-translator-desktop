@@ -24,11 +24,15 @@ pub struct ForkSettings {
     /// Install updates of the original app from the update banner. Off: the banner only tells that a
     /// new original version is out (installing it would replace this build and its Xbox support).
     pub install_upstream_updates: bool,
+    /// The Xbox window's game picture kept at 1920 × 1080 (the app's own window with Microsoft's player:
+    /// its inner area that size, the frame cut to it; src-tauri's fork_picture.rs). Off: the app's own way —
+    /// the window as the player leaves it, the part of it chosen in Source.
+    pub xbox_picture_1080: bool,
 }
 
 impl Default for ForkSettings {
     fn default() -> Self {
-        Self { line_log: false, line_log_mb: 16, install_upstream_updates: false }
+        Self { line_log: false, line_log_mb: 16, install_upstream_updates: false, xbox_picture_1080: false }
     }
 }
 
@@ -85,13 +89,21 @@ mod tests {
         // nothing there: everything off
         let s = load(&dir);
         assert_eq!(s, ForkSettings::default());
-        assert!(!s.line_log && !s.install_upstream_updates);
+        assert!(!s.line_log && !s.install_upstream_updates && !s.xbox_picture_1080);
         assert!(!file(&dir).exists(), "loading writes nothing");
         // a switch turned on is saved and read back
         let saved = save(ForkSettings { line_log: true, line_log_mb: 500, ..s }).unwrap();
         assert_eq!(saved.line_log_mb, 64, "kept within range");
         assert_eq!(load(&dir), saved);
         assert_eq!(save(ForkSettings { line_log_mb: 1, ..saved.clone() }).unwrap().line_log_mb, 16, "16 MB a part at the least");
+        // a file from before a switch was added: the switch off, the others as they were
+        std::fs::write(file(&dir), br#"{"line_log": true, "line_log_mb": 32, "install_upstream_updates": false}"#).unwrap();
+        let old = load(&dir);
+        assert!(old.line_log && old.line_log_mb == 32 && !old.xbox_picture_1080);
+        // and a file with a switch this build doesn't know (a later copy's) still reads
+        std::fs::write(file(&dir), br#"{"line_log": true, "xbox_picture_1080": true, "a_later_switch": 7}"#).unwrap();
+        let later = load(&dir);
+        assert!(later.line_log && later.xbox_picture_1080);
         // a broken file reads as the defaults
         std::fs::write(file(&dir), b"{not json").unwrap();
         assert_eq!(load(&dir), ForkSettings::default());

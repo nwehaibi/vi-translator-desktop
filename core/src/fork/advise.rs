@@ -841,7 +841,48 @@ fn analyze_segment(ev: &[Value], timing: Timing, cpus: Option<f64>, o: &Options)
         "misread": misread,
         "detector": detector,
         "pc": pc,
+        "picture": picture_of(ev, &sec.frame),
         "recommendations": recs,
+    })
+}
+
+/// The game picture in a segment (fork_picture.rs's events, 1920 × 1080 picture): the stream's own size
+/// as the Xbox page says it, the frame the reading got after the cut (each second's, the reads' frame_w/h),
+/// the switch, the last check, and the changes made to the window's size and to the cut in the segment.
+fn picture_of(ev: &[Value], frames: &BTreeMap<String, usize>) -> Value {
+    let pics: Vec<&Value> = ev.iter().filter(|e| kind(e) == "picture").collect();
+    let seconds: usize = frames.values().sum();
+    let reader: Vec<Value> = {
+        let mut v: Vec<(&String, &usize)> = frames.iter().collect();
+        v.sort_by(|a, b| b.1.cmp(a.1));
+        v.into_iter().map(|(k, n)| json!({ "size": k, "pct": r1(100.0 * *n as f64 / seconds.max(1) as f64) })).collect()
+    };
+    let mut streams: BTreeMap<String, usize> = BTreeMap::new();
+    for e in &pics {
+        if let (Some(w), Some(h)) = (u(e, "stream_w"), u(e, "stream_h")) {
+            *streams.entry(format!("{w}x{h}")).or_default() += 1;
+        }
+    }
+    // (a change of the cut: an event whose cut isn't the one before it)
+    let mut crop_changes = 0;
+    for w in pics.windows(2) {
+        if w[0]["crop"] != w[1]["crop"] {
+            crop_changes += 1;
+        }
+    }
+    let resizes = ev.iter().filter(|e| kind(e) == "picture_resize" && s(e, "why") != "gave_up").count();
+    let gave_up = ev.iter().any(|e| kind(e) == "picture_resize" && s(e, "why") == "gave_up");
+    let last = pics.last();
+    json!({
+        "reader_sizes": reader,
+        "stream_sizes": streams,
+        "on": last.map(|e| e["on"].clone()),
+        "verdict": last.map(|e| e["verdict"].clone()),
+        "reasons": last.map(|e| e["reasons"].clone()),
+        "resizes": resizes,
+        "crop_changes": crop_changes,
+        "gave_up": gave_up,
+        "events": pics.len(),
     })
 }
 
@@ -1272,6 +1313,39 @@ pub fn render_ar(r: &Value) -> String {
                 v(&d["pixels_saw_read_text_pct"]), v(&d["pixels_quiet_when_nothing_read_pct"]), v(&d["ms_a_call"])
             ));
         }
+        let pic = &seg["picture"];
+        if let Some(sizes) = pic["reader_sizes"].as_array().filter(|a| !a.is_empty()) {
+            let pct = |v: f64| if (v - v.round()).abs() < 0.05 { format!("{v:.0}") } else { format!("{v:.1}") };
+            let read: Vec<String> = sizes
+                .iter()
+                .map(|x| format!("{} في {}% من الثواني", x["size"].as_str().unwrap_or("?").replace('x', "×"), pct(x["pct"].as_f64().unwrap_or(0.0))))
+                .collect();
+            let streams: Vec<String> = pic["stream_sizes"].as_object().into_iter().flatten().map(|(k, _)| k.replace('x', "×")).collect();
+            let mut line = format!(
+                "- الصورة: دقة البث الأصلية {} · الصورة الواصلة إلى القراءة بعد القص {}",
+                if streams.is_empty() { "غير مسجّلة".to_string() } else { streams.join(" ثم ") },
+                read.join("، ")
+            );
+            if pic["events"].as_u64().unwrap_or(0) > 0 {
+                let on = pic["on"].as_bool().unwrap_or(false);
+                let verdict = match pic["verdict"].as_str().unwrap_or("") {
+                    "ok" => "تحقق كامل",
+                    "unverified" => "لم يكتمل التحقق",
+                    "problem" => "يحتاج انتباهًا",
+                    _ => "—",
+                };
+                line.push_str(&format!(
+                    " · ضبط 1920 × 1080 {}{} · تغييرات حجم النافذة {} والقص {} في هذا الجزء{}",
+                    if on { "مفعّل" } else { "مطفأ" },
+                    if on { format!(" (آخر حالة: {verdict})") } else { String::new() },
+                    pic["resizes"],
+                    pic["crop_changes"],
+                    if pic["gave_up"].as_bool().unwrap_or(false) { " (تعذّر إبقاء الحجم مرة على الأقل)" } else { "" }
+                ));
+            }
+            o.push_str(&line);
+            o.push('\n');
+        }
         let pc = &seg["pc"];
         o.push_str(&format!(
             "- الجهاز: المعالج للتطبيق p50 {}% وللجهاز {}%؛ الالتقاط {} إطار/ث من بث {}؛ الدورة p50 {} مللي ثانية؛ معالج خيط القراءة {} مللي ثانية/ث؛ كلفة السجل نفسه {} مللي ثانية/ث\n",
@@ -1426,6 +1500,35 @@ mod tests {
         assert!(text.contains("Clear after") && text.contains("الثقة"), "{text}");
         let csv = review_csv(&ev, &Options::default());
         assert_eq!(csv.lines().count(), 41, "a line each, and the header");
+    }
+
+    #[test]
+    fn fork_advise_tells_the_streams_size_and_the_picture_read_apart() {
+        let mut ev = session(20, 0, 0, 70);
+        let t0 = ev.iter().map(t).max().unwrap();
+        // the frame read: 1920 × 1080 every second; the page: a 1080p stream; the window set once, the cut once
+        for e in ev.iter_mut().filter(|e| kind(e) == "reads") {
+            e["frame_w"] = json!(1920);
+            e["frame_h"] = json!(1080);
+        }
+        let first = json!({ "ev": "picture", "t": t0 - 60_000, "on": true, "stream_w": 1920, "stream_h": 1080, "crop": [2, 58, 1920, 1080], "reader_w": 1920, "reader_h": 1080, "verdict": "unverified", "reasons": ["image_not_run"] });
+        let second = json!({ "ev": "picture", "t": t0 - 50_000, "on": true, "stream_w": 1920, "stream_h": 1080, "crop": [2, 58, 1920, 1080], "reader_w": 1920, "reader_h": 1080, "verdict": "ok", "reasons": [] });
+        ev.push(json!({ "ev": "picture_resize", "t": t0 - 61_000, "why": "keep", "w": 1920, "h": 1080 }));
+        ev.push(first);
+        ev.push(second);
+        ev.sort_by_key(t);
+        let r = analyze(&ev, &Options::default());
+        let pic = &r["segments"][0]["picture"];
+        assert_eq!(pic["reader_sizes"][0]["size"], "1920x1080");
+        assert_eq!(pic["reader_sizes"][0]["pct"].as_f64(), Some(100.0));
+        assert_eq!(pic["stream_sizes"]["1920x1080"], 2);
+        assert_eq!((pic["resizes"].as_u64(), pic["crop_changes"].as_u64(), pic["verdict"].as_str()), (Some(1), Some(0), Some("ok")));
+        let text = render_ar(&r);
+        assert!(text.contains("دقة البث الأصلية 1920×1080 · الصورة الواصلة إلى القراءة بعد القص 1920×1080 في 100% من الثواني"), "{text}");
+        assert!(text.contains("ضبط 1920 × 1080 مفعّل (آخر حالة: تحقق كامل) · تغييرات حجم النافذة 1 والقص 0"), "{text}");
+        // a log without those events (the switch never on, an older log): the picture read only
+        let r = analyze(&session(20, 0, 0, 70), &Options::default());
+        assert_eq!(r["segments"][0]["picture"]["events"], 0);
     }
 
     #[test]

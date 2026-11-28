@@ -42,6 +42,11 @@ windows-capture = "2.0.1"
 # the page as WebView2 draws it (Debugging: save the preview); the version Tauri uses
 webview2-com = "0.39.1"
 
+# fork: the Xbox window's 1920 × 1080 picture (fork_picture.rs; see FORK.md): the window's visible frame
+# (DWM) — the windows crate above, already built with it for windows-capture: no new crate
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62.2", features = ["Win32_Graphics_Dwm", "Win32_System_LibraryLoader"] }
+
 # Windows and macOS: the capture card's sound on the speakers (Linux would need ALSA's headers)
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 cpal = "0.18.2"

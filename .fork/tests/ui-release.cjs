@@ -11,7 +11,11 @@
 //   on the Show on tab, with the log's switch, its size and its folder button, in both builds;
 // - the switch saves the fork's setting; the section is in the window's language;
 // - with an update of the original out: its banner only announces it (the release page), and "Update
-//   now" doesn't install it (Phase 1.1).
+//   now" doesn't install it (Phase 1.1);
+// - Source → "Game picture 1920 × 1080 (this copy)": there for the Xbox window only, under "Part of the
+//   window"; its switch saves and sets; the stream's own resolution and the picture the reading gets told
+//   apart; "all checked" only when the app says so — a check that couldn't be made is said; a part of the
+//   window chosen by hand turns it off (the window keeping its size).
 //
 //   node .fork/tests/ui-release.cjs <fixture.json>
 // fixture.json: `cargo run -q -p vi-translator-core --example fork_window_fixture` (the app's default
@@ -29,16 +33,36 @@ function check(ok, what) {
   if (!ok) failures++;
 }
 
-async function run(browser, { dev, lang, update = null }) {
+const XBOX = "Xbox — VI Translator";
+/// The app's picture state (fork_picture_status) as it sends it: the switch off, the window at its own size.
+const picture = (over = {}) => ({
+  available: true, title: XBOX, target: [1920, 1080], on: false, source_is_xbox: true,
+  window: { inner: [2560, 1520], scale: 2, visible: true, minimized: false, maximized: false, fullscreen: false },
+  keep: null, raw: [2564, 1580], crop: null, in_effect: false, reader: [2564, 1580],
+  page: { stream: [1920, 1080], view: [2560, 1520], drawn: [0, 40, 2560, 1440], scale: 1.333, bars: [0, 40, 0, 40], cut: [0, 0, 0, 0], videos: 1, verdict: "bars" },
+  page_age_s: 2, image: null, image_age_s: null, verdict: "off", reasons: [], changes: { resizes: 0, crop: 0, moves: 0 },
+  ...over,
+});
+/// …once set: the window and the frame read 1920 × 1080, the page filling it one for one, the picture still.
+const set = picture({
+  on: true, window: { inner: [1920, 1080], scale: 2, visible: true, minimized: false, maximized: false, fullscreen: false }, keep: "kept",
+  raw: [1924, 1140], crop: { x: 2, y: 58, w: 1920, h: 1080, missing: 0, kind: "window" }, in_effect: true, reader: [1920, 1080],
+  page: { stream: [1920, 1080], view: [1920, 1080], drawn: [0, 0, 1920, 1080], scale: 1, bars: [0, 0, 0, 0], cut: [0, 0, 0, 0], videos: 1, verdict: "fills" },
+  image: { result: "still", size: [1920, 1080], margins: [0, 0, 0, 0] }, image_age_s: 1, verdict: "unverified", reasons: ["image_still"], changes: { resizes: 1, crop: 2, moves: 0 },
+});
+const checked = { ...set, image: { result: "reaches", size: [1920, 1080], margins: [0, 0, 0, 0] }, verdict: "ok", reasons: [] };
+
+async function run(browser, { dev, lang, update = null, source = "" }) {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   const errors = [];
   // (each error with where it came from: the fork's script, or the rest of the window with this stand-in)
   page.on("pageerror", (e) => errors.push(`${e.message} @ ${(e.stack || "").split("\n").slice(1, 2).join("").trim()}`));
-  const config = { ...fixture.config, ui_lang: lang };
+  const config = { ...fixture.config, ui_lang: lang, window_title: source };
   await page.addInitScript(
-    ({ dev, config, langs, update }) => {
+    ({ dev, config, langs, update, pictures }) => {
       window.__calls = [];
-      let fork = { line_log: false, line_log_mb: 16, install_upstream_updates: false };
+      let fork = { line_log: false, line_log_mb: 16, install_upstream_updates: false, xbox_picture_1080: false };
+      let pic = pictures.off;
       const answers = {
         get_config: config,
         dev_build: dev,
@@ -65,6 +89,13 @@ async function run(browser, { dev, lang, update = null }) {
         fork_settings_get: () => fork,
         fork_settings_set: (a) => (fork = { ...a.value }),
         fork_open_log_folder: "C:/data",
+        fork_picture_status: () => pic,
+        fork_picture_set: (a) => {
+          fork = { ...fork, xbox_picture_1080: !!a.on };
+          return (pic = a.on ? pictures.set : pictures.off);
+        },
+        fork_picture_check: () => (pic = pictures.checked),
+        window_still: null,
       };
       const reply = (cmd, args) => {
         window.__calls.push([cmd, args || null]);
@@ -79,7 +110,7 @@ async function run(browser, { dev, lang, update = null }) {
         webviewWindow: { getCurrentWebviewWindow: () => win },
       };
     },
-    { dev, config, langs: fixture.langs, update },
+    { dev, config, langs: fixture.langs, update, pictures: { off: picture(), set, checked } },
   );
   await page.goto("file://" + UI);
   const label = `${dev ? "development" : "release"} build, ${lang}${update ? ", an update of the original out" : ""}`;
@@ -126,6 +157,44 @@ async function run(browser, { dev, lang, update = null }) {
     const calls = await page.evaluate(() => window.__calls.map((c) => c[0]));
     check(calls.includes("fork_open_update_page") && !calls.includes("install_update"), `${label}: "Update now" opens the release page and installs nothing`);
   }
+  // Source → the 1920 × 1080 picture: for the Xbox window only
+  await page.click('.tabs button[data-tab="source"]').catch(() => {});
+  await page.waitForTimeout(1800);
+  const shown = await page.evaluate(() => { const s = document.getElementById("fork-picture"); return !!s && !s.hidden; });
+  if (source !== XBOX) check(!shown, `${label}: the 1920 × 1080 picture isn't offered for another source`);
+  else {
+    check(shown && (await page.isVisible("#fork-pic-toggle")), `${label}: the 1920 × 1080 picture is offered for the Xbox window, under "Part of the window"`);
+    const under = await page.evaluate(() => { const a = document.getElementById("source-part-hint"); const b = document.getElementById("fork-picture"); return !!a && !!b && a.nextElementSibling === b; });
+    check(under, `${label}: right under the part of the window's row`);
+    const info = () => page.evaluate(() => document.getElementById("fork-picture").innerText);
+    let text = await info();
+    check(!text.includes("✓ "), `${label}: off: nothing said to be checked (${text.split("\n")[0]})`);
+    await page.click("#fork-pic-toggle");
+    const asked = await page
+      .waitForFunction(() => window.__calls.some((c) => c[0] === "fork_picture_set" && c[1] && c[1].on === true), null, { timeout: 5000 })
+      .then(() => true)
+      .catch(() => false);
+    check(asked, `${label}: the switch sets the window (fork_picture_set on)`);
+    await page.waitForTimeout(300);
+    text = await info();
+    const ar = lang === "ar";
+    check(text.includes(ar ? "دقة البث الأصلية" : "The stream's own resolution") && text.includes(ar ? "الصورة الواصلة إلى القراءة بعد القص" : "The picture the reading gets, after the cut"), `${label}: the stream's own resolution and the picture read are told apart`);
+    check(/1920 × 1080 ✓/.test(text), `${label}: the picture read is 1920 × 1080`);
+    check(text.includes("⚠") && !text.includes("✓ " + (ar ? "تحقق" : "All")), `${label}: sizes right but the picture still: not said to be all checked, and why (${text.split("\n").find((l) => l.includes("⚠"))})`);
+    check(text.includes(ar ? "الصورة ساكنة" : "The picture is still"), `${label}: what couldn't be checked is said`);
+    await page.click("#fork-pic-check");
+    await page.waitForTimeout(400);
+    text = await info();
+    check(text.includes(ar ? "✓ تحقق كامل" : "✓ All checked"), `${label}: all checked once the app says so`);
+    // a part of the window chosen by hand: the app's own way again, the window keeping its size
+    await page.click("#source-part-choose").catch(() => {});
+    const off = await page
+      .waitForFunction(() => window.__calls.some((c) => c[0] === "fork_picture_set" && c[1] && c[1].on === false && c[1].keepSize === true), null, { timeout: 5000 })
+      .then(() => true)
+      .catch(() => false);
+    check(off, `${label}: choosing a part by hand turns it off, the window keeping its size`);
+    await page.keyboard.press("Escape").catch(() => {});
+  }
   const forkErrors = errors.filter((e) => e.includes("fork.js"));
   check(forkErrors.length === 0, `${label}: no error from the fork's script${forkErrors.length ? ": " + forkErrors.join(" | ") : ""}`);
   for (const e of errors.filter((e) => !e.includes("fork.js"))) console.log(`     (the window, with this stand-in for the app: ${e})`);
@@ -141,6 +210,9 @@ async function run(browser, { dev, lang, update = null }) {
     // (an update of the original is out)
     const update = { version: "1.4.5", notes: "", page: "https://github.com/vi-translator/vi-translator-desktop/releases/tag/v1.4.5", app_bundle: false };
     await run(browser, { dev: false, lang: "ar", update });
+    // (the Xbox window as the source: the 1920 × 1080 picture)
+    await run(browser, { dev: false, lang: "en", source: XBOX });
+    await run(browser, { dev: false, lang: "ar", source: XBOX });
   } finally {
     await browser.close();
   }
