@@ -81,6 +81,13 @@ jobs:
         if: github.event_name != 'workflow_dispatch' || inputs.tests
         run: cargo test --target "$TARGET"
 
+      # (the Xbox window's 1920 × 1080 picture, fork_picture.rs: its cut checked on a real window captured
+      # as the app captures it — run again with its output shown: whether this runner could capture a window
+      # at all, and the cut it found; a passing test's output is otherwise hidden)
+      - name: The Xbox window's picture cut, on a real window
+        if: github.event_name != 'workflow_dispatch' || inputs.tests
+        run: cargo test --target "$TARGET" -p vi-translator fork_picture_cut_is_a_real -- --nocapture
+
       - name: Build
         working-directory: src-tauri
         run: cargo build --release --target "$TARGET"
