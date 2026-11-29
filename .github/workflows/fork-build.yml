@@ -13,6 +13,7 @@
 #   from this copy's, and memory-check.cmd to compare them on your own translation memory (it stays on
 #   your PC); and the measurement log's analyzer (fork_advise.exe: advice on the five timing settings).
 # The app's version stays the original's it is based on (downloaded page scripts check it).
+# fork: 29 نوفمبر 2026: أعاد صاحب المستودع تفعيل GitHub Actions بعد أن عطّلها GitHub، فلم تُشغَّل دفعتا الفرع claude/fork-v1.6.1 السابقتان؛ هذا التعليق وحده يولّد حدث دفع جديدًا يشغّل هذا البناء وFork guard.
 name: Fork build (Windows x64)
 
 on:
