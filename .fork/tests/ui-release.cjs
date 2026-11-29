@@ -61,7 +61,7 @@ async function run(browser, { dev, lang, update = null, source = "" }) {
   await page.addInitScript(
     ({ dev, config, langs, schema, update, pictures }) => {
       window.__calls = [];
-      let fork = { line_log: false, line_log_mb: 16, install_upstream_updates: false, xbox_picture_1080: false };
+      let fork = { line_log: false, line_log_mb: 16, install_upstream_updates: false, xbox_picture_1080: false, xbox_pages: false };
       let pic = pictures.off;
       const answers = {
         get_config: config,
@@ -196,6 +196,23 @@ async function run(browser, { dev, lang, update = null, source = "" }) {
     check(off, `${label}: choosing a part by hand turns it off, the window keeping its size`);
     await page.keyboard.press("Escape").catch(() => {});
   }
+  // Game pages → the Xbox layer's switch, above the game's own switches; whether the source is an Xbox said
+  await page.click('.tabs button[data-tab="pages"]').catch(() => {});
+  await page.waitForTimeout(500);
+  const xp = await page.evaluate(() => {
+    const sec = document.getElementById("fork-xbox-pages"), form = document.getElementById("pages-form");
+    return { n: document.querySelectorAll("#fork-xbox-pages-on").length, above: !!sec && !!form && sec.nextElementSibling === form, now: (document.getElementById("fork-xbox-pages-now") || {}).textContent || "" };
+  });
+  check(xp.n === 1 && xp.above, `${label}: the game pages on Xbox switch is there once, above the game's own switches`);
+  check(await page.isVisible("#fork-xbox-pages-on"), `${label}: #fork-xbox-pages-on can be seen on the Game pages tab`);
+  const xbox = source === XBOX, ar = lang === "ar";
+  check(xbox ? xp.now.includes(ar ? "المصدر الآن Xbox" : "The source now is an Xbox") : xp.now.includes(ar ? "ليس Xbox" : "isn't an Xbox"), `${label}: the source said to be ${xbox ? "" : "no "}Xbox (${xp.now.trim()})`);
+  await page.click("#fork-xbox-pages-on", { timeout: 3000 }).catch(() => {});
+  const xpSaved = await page
+    .waitForFunction(() => window.__calls.some((c) => c[0] === "fork_settings_set" && c[1] && c[1].value && c[1].value.xbox_pages === true), null, { timeout: 5000 })
+    .then(() => true)
+    .catch(() => false);
+  check(xpSaved, `${label}: the switch saves the game pages on Xbox setting`);
   const forkErrors = errors.filter((e) => e.includes("fork.js"));
   check(forkErrors.length === 0, `${label}: no error from the fork's script${forkErrors.length ? ": " + forkErrors.join(" | ") : ""}`);
   for (const e of errors.filter((e) => !e.includes("fork.js"))) console.log(`     (the window, with this stand-in for the app: ${e})`);

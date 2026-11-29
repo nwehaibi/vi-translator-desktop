@@ -1842,7 +1842,8 @@ pub fn text_with_icons(c: &Crop, words: &[Word]) -> (String, Vec<String>, Option
                 Err(r) => {
                     grow(*r);
                     // one of the game's own icons, recognised: the clean one the app carries; else cut from the line
-                    let known = crate::game_icons::identify(&c.into(), *r).and_then(crate::game_icons::data_url).map(String::from);
+                    // fork: on an Xbox, its own buttons: cut from the line as the game draws them (fork/xbox_pages.rs)
+                    let known = crate::game_icons::identify(&c.into(), *r).filter(|_| crate::fork::xbox_pages::carried_icons()).and_then(crate::game_icons::data_url).map(String::from);
                     let png = known.or_else(|| if plain_icons.contains(r) { icon_png_shaped(c, *r) } else { icon_png(c, *r, thr_used) });
                     if let Some(png) = png {
                         // "<height relative to the text>|<png>": the Arabic draws it at the same proportion

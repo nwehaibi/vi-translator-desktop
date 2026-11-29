@@ -332,6 +332,11 @@ impl Pages {
             (None, Some(d)) => (d, "downloaded"),
             (None, None) => return None,
         };
+        // fork: game pages on Xbox: the Xbox layer after the script chosen and checked above, while the source is an
+        // Xbox and its switch is on (fork/xbox_pages.rs; see FORK.md)
+        if let Some(p) = crate::fork::xbox_pages::load(game, &script, origin) {
+            return Some(p);
+        }
         match Pages::load(&script) {
             Ok(mut p) => {
                 p.version = version_of(&script);

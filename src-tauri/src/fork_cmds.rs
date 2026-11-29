@@ -9,6 +9,7 @@ pub const NOTIFY_ONLY: &str = "This copy (Xbox) doesn't install updates of the o
 /// Apply the fork's switches (at start and after a change): the measurement log on or off.
 pub fn apply(data_dir: &std::path::Path, s: &settings::ForkSettings) {
     linelog::configure_file(s.line_log.then(|| data_dir.join(linelog::DIR)), s.line_log_mb);
+    vi_translator_core::fork::xbox_pages::set_switch(s.xbox_pages);
 }
 
 /// The process's TLS crypto provider, installed at the start of the program (rustls' own remedy, its
@@ -72,6 +73,14 @@ pub fn fork_open_update_page(webview: tauri::Webview, state: tauri::State<crate:
 
 #[cfg(test)]
 mod tests {
+
+    /// The core tells the app's own Xbox window by its name (fork/xbox_pages.rs: the game's pages on Xbox): the
+    /// window's as the app names it.
+    #[test]
+    fn fork_the_core_knows_the_xbox_windows_name() {
+        assert_eq!(vi_translator_core::fork::xbox_pages::XBOX_WINDOW, crate::xbox::TITLE);
+        assert!(vi_translator_core::fork::xbox_pages::is_xbox(crate::xbox::TITLE));
+    }
     use std::sync::Arc;
 
     /// What webrtc's DTLS asks rustls for as the app's Xbox player connects (dtls::conn::DTLSConn::new):

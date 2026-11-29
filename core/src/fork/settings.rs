@@ -28,11 +28,14 @@ pub struct ForkSettings {
     /// its inner area that size, the frame cut to it; src-tauri's fork_picture.rs). Off: the app's own way —
     /// the window as the player leaves it, the part of it chosen in Source.
     pub xbox_picture_1080: bool,
+    /// The game's pages on Xbox (fork/xbox_pages.rs: the Xbox layer over the game's pages script, while the
+    /// picture comes from an Xbox). Off: the script alone, as the original app loads it.
+    pub xbox_pages: bool,
 }
 
 impl Default for ForkSettings {
     fn default() -> Self {
-        Self { line_log: false, line_log_mb: 16, install_upstream_updates: false, xbox_picture_1080: false }
+        Self { line_log: false, line_log_mb: 16, install_upstream_updates: false, xbox_picture_1080: false, xbox_pages: false }
     }
 }
 
@@ -89,7 +92,7 @@ mod tests {
         // nothing there: everything off
         let s = load(&dir);
         assert_eq!(s, ForkSettings::default());
-        assert!(!s.line_log && !s.install_upstream_updates && !s.xbox_picture_1080);
+        assert!(!s.line_log && !s.install_upstream_updates && !s.xbox_picture_1080 && !s.xbox_pages);
         assert!(!file(&dir).exists(), "loading writes nothing");
         // a switch turned on is saved and read back
         let saved = save(ForkSettings { line_log: true, line_log_mb: 500, ..s }).unwrap();

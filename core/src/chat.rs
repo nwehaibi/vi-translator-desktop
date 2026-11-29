@@ -42,7 +42,8 @@ fn px(rgba: &[u8], fw: u32, x: u32, y: u32) -> [u8; 3] {
 /// takes a tint from bright colours behind it (a light-blue car: 190 / 225 / 240), still very light then
 fn light(p: [u8; 3]) -> bool {
     let (lo, hi) = (*p.iter().min().unwrap(), *p.iter().max().unwrap());
-    (lo >= 140 && hi - lo <= 25) || (lo >= 195 && hi - lo <= 60)
+    let (grey, tinted) = crate::fork::xbox_pages::bubble_light(140, 195); // fork: on an Xbox, its stream's levels
+    (lo >= grey && hi - lo <= 25) || (lo >= tinted && hi - lo <= 60)
 }
 
 /// The bubble's box, when one is up: the largest light, colourless region in the picture's bottom

@@ -8,7 +8,9 @@
 //   would replace this build and its Xbox support), with a link to the new version's page;
 // - Source → "Game picture 1920 × 1080 (this copy)", under "Part of the window", for the Xbox window (the
 //   app's own window with Microsoft's player): its switch, the stream's own size and the picture the
-//   reading gets after the cut, told apart, and what was checked (src-tauri's fork_picture.rs).
+//   reading gets after the cut, told apart, and what was checked (src-tauri's fork_picture.rs);
+// - Game pages → "Game pages on Xbox (this copy)", above the game's own switches: the switch of this copy's
+//   Xbox layer over the game's pages script (core's fork/xbox_pages.rs), and whether the source is an Xbox.
 (() => {
   const WORDS = {
     ar: {
@@ -25,6 +27,12 @@
       "Version {version} of the original app is out. This copy (Xbox) doesn't install it: its changes come merged into this copy's own builds.":
         "صدر الإصدار {version} من التطبيق الأصلي. هذه النسخة (Xbox) لا تثبّته: تصل تغييراته مدمجة في إصدارات هذه النسخة.",
       "Release page": "صفحة الإصدار",
+      "Game pages on Xbox (this copy)": "صفحات اللعبة على Xbox (هذه النسخة)",
+      "Translate the game's pages on Xbox": "ترجمة صفحات اللعبة على Xbox",
+      "The game's pages below, as the developer translates them, on an Xbox picture: its Back button Ⓑ, its picture's levels (dimmer whites, lighter dark bars, paler pink) and Xbox's buttons, never PlayStation's. Only while the source is an Xbox (the Xbox window or the app's own Xbox player). Off: the pages script as the original app has it.":
+        "صفحات اللعبة أدناه كما يترجمها المطوّر، على صورة Xbox: زر الرجوع Ⓑ، ومستويات صورته (أبيض أخفت، وأشرطة داكنة أفتح، ووردي أبهت)، وأزرار Xbox لا PlayStation. تعمل ما دام المصدر Xbox (نافذة Xbox أو مشغّل Xbox في التطبيق). مطفأ: سكربت الصفحات كما في التطبيق الأصلي.",
+      "The source now is an Xbox: the layer is on with the switch.": "المصدر الآن Xbox: تعمل الطبقة ما دام المفتاح مفعّلًا.",
+      "The source now isn't an Xbox: the pages as the original app reads them (the layer waits for an Xbox source).": "المصدر الآن ليس Xbox: تُقرأ الصفحات كما في التطبيق الأصلي (تنتظر الطبقة مصدر Xbox).",
       "Game picture 1920 × 1080 (this copy)": "صورة اللعبة 1920 × 1080 (هذه النسخة)",
       "Keeps the Xbox window's inner area at 1920 × 1080 (the stream's own size, nothing scaled by this app), cuts the frame read to it without the title bar and the window's frame, and does so again by itself — each time the window opens, or its size changes. Off: the app's own way (the part of the window chosen above).":
         "يُبقي منطقة محتوى نافذة Xbox على 1920 × 1080 (حجم البث نفسه، دون أي تكبير من هذه النسخة)، ويقص الإطار المقروء عليها دون شريط العنوان وحواف النافذة، ويعيد ذلك تلقائيًا عند كل فتح للنافذة أو تغيّر لحجمها. مطفأ: يعمل التطبيق بطريقته الأصلية («جزء من النافذة» المختار أعلاه).",
@@ -319,6 +327,55 @@
   }, 1500);
   picRefresh();
   new MutationObserver(() => drawPicture()).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
+
+  // ---- Game pages → "Game pages on Xbox (this copy)": above the game's own switches (app.js draws those in
+  // #pages-form); whether the source is an Xbox as Source names it (core's fork/xbox_pages.rs: the app's own Xbox
+  // player, "xbox:…", or its Xbox window). Not one of a built-in profile's own settings, which app.js locks in this
+  // tab while one is in use: its switch stays the player's (data-keep, as the app's own show / hide switches)
+  const XBOX_WINDOW = "Xbox — VI Translator";
+  const xboxSource = (src) => typeof src === "string" && (src.startsWith("xbox:") || src === XBOX_WINDOW);
+  function xboxPagesSection() {
+    let sec = document.getElementById("fork-xbox-pages");
+    if (sec) return sec;
+    const form = document.getElementById("pages-form");
+    if (!form || !form.parentElement) return null;
+    sec = document.createElement("div");
+    sec.id = "fork-xbox-pages";
+    form.before(sec);
+    sec.addEventListener("change", async (e) => {
+      if (!e.target.closest("#fork-xbox-pages-on")) return;
+      try {
+        settings = await invoke("fork_settings_set", { value: { ...(settings || (await load()) || {}), xbox_pages: e.target.checked } });
+      } catch (err) {
+        alert(t("The fork's settings could not be saved: {e}", { e: err }));
+      }
+      drawXboxPages();
+    });
+    return sec;
+  }
+  async function drawXboxPages() {
+    const sec = xboxPagesSection();
+    if (!sec) return;
+    const s = settings || (await load());
+    if (!s) return;
+    const c = appCfg();
+    const on = c && xboxSource(c.window_title);
+    // (drawn again only when it changes: the page's language is set again now and then, and a switch drawn anew
+    // under the pointer loses the click)
+    const html = `<div class="form" style="margin:8px 0 14px">
+        <label class="check" style="color:var(--text);font-weight:600"><input type="checkbox" id="fork-xbox-pages-on" data-keep ${s.xbox_pages ? "checked" : ""}/> ${esc(t("Game pages on Xbox (this copy)"))}: ${esc(t("Translate the game's pages on Xbox"))}</label>
+        <div class="muted small" style="margin:-6px 0 0">${esc(t("The game's pages below, as the developer translates them, on an Xbox picture: its Back button Ⓑ, its picture's levels (dimmer whites, lighter dark bars, paler pink) and Xbox's buttons, never PlayStation's. Only while the source is an Xbox (the Xbox window or the app's own Xbox player). Off: the pages script as the original app has it."))}</div>
+        <div class="small" id="fork-xbox-pages-now">${esc(on ? t("The source now is an Xbox: the layer is on with the switch.") : t("The source now isn't an Xbox: the pages as the original app reads them (the layer waits for an Xbox source)."))}</div>
+      </div>`;
+    if (sec.dataset.drawn !== html) {
+      sec.innerHTML = html;
+      sec.dataset.drawn = html;
+    }
+  }
+  drawXboxPages();
+  new MutationObserver(() => drawXboxPages()).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
+  // (the source chosen in Source: said again when the Game pages tab is opened)
+  document.addEventListener("click", (e) => { if (e.target.closest && e.target.closest('[data-tab="pages"]')) drawXboxPages(); }, true);
 
   // ---- the update banner: an original version is only announced
   const bar = document.getElementById("update-bar");

@@ -16,7 +16,9 @@
 //! - `advise`: the log's analyzer (sync, lines lost, misreadings, flicker, and advice on the five timing
 //!   settings, with how sure it is);
 //! - `presence`: text in an area from its pixels only (the log's unread-text finder: a line on screen the
-//!   OCR read nothing of, an OCR blink told from the text going).
+//!   OCR read nothing of, an OCR blink told from the text going);
+//! - `xbox_pages`: the game's pages on Xbox (its layer over the game's pages script, while the picture comes
+//!   from an Xbox and its switch is on).
 
 pub mod advise;
 pub mod cpu;
@@ -25,3 +27,4 @@ pub mod presence;
 pub mod timeline;
 pub mod settings;
 pub mod tv_timing;
+pub mod xbox_pages;
