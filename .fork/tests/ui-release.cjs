@@ -18,13 +18,24 @@
 //   window chosen by hand turns it off (the window keeping its size).
 //
 //   node .fork/tests/ui-release.cjs <fixture.json>
-// fixture.json: `cargo run -q -p vi-translator-core --example fork_window_fixture` (the app's default
+// fixture.json: `cargo run -q --manifest-path core/Cargo.toml --example fork_window_fixture` (the app's default
 // settings and languages, as the app sends them). Needs the playwright package (NODE_PATH) and Chromium.
 const path = require("path");
 const fs = require("fs");
 const { chromium } = require("playwright");
 
 const UI = path.resolve(__dirname, "../../ui/index.html");
+// (the window's shared pages and files — common.js, i18n.js, the fonts — are the core's since 1.6.0, core/web: the
+// app's build copies them into ui/, src-tauri/build.rs; with no build here, copied the same way first)
+(function copyShared(from, to) {
+  for (const e of fs.readdirSync(from, { withFileTypes: true })) {
+    const src = path.join(from, e.name), dst = path.join(to, e.name);
+    if (e.isDirectory()) {
+      fs.mkdirSync(dst, { recursive: true });
+      copyShared(src, dst);
+    } else fs.copyFileSync(src, dst);
+  }
+})(path.resolve(__dirname, "../../core/web"), path.dirname(UI));
 const fixture = JSON.parse(fs.readFileSync(process.argv[2] || "", "utf8"));
 
 let failures = 0;
