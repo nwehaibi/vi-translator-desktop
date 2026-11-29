@@ -161,16 +161,21 @@ impl Conv {
         if !full && !preview {
             return;
         }
+        let fork_t0 = Instant::now(); // fork: measurement log (what taking a frame costs: its conversions)
         let yuy2 = ps::play::i420_to_yuy2(&f, self.stretch);
         let w = f.w & !1;
+        let fork_yuy2 = fork_t0.elapsed(); // fork: measurement log
         let mut t = self.times.lock().unwrap();
         if full {
             t.0 = Instant::now();
             self.shared.put_full(w, f.h, crate::capture::yuy2_to_rgba(&yuy2, w, f.h, self.color));
+            vi_translator_core::fork::linelog::note_copy_cost(fork_t0.elapsed()); // fork: measurement log (I420 to YUY2 to RGBA)
         }
         if preview {
             t.1 = Instant::now();
             self.shared.put_preview_yuv(YuvFrame { w, h: f.h, color: self.color, data: yuy2 });
+            // fork: measurement log (its YUY2, counted for the preview when no full frame was taken with it)
+            vi_translator_core::fork::linelog::note_preview_cost(t.1.elapsed() + if full { Duration::ZERO } else { fork_yuy2 });
             self.meter.shown();
         }
     }
