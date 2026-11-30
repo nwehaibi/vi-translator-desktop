@@ -78,11 +78,13 @@ struct State {
     layout: Option<Value>,
     card: Option<Card>,
     card_layout: Option<Value>,
+    /// the card's white letters when it was read (see `card_letters`), or when a read found none and when
+    card_seen: Option<(Vec<bool>, Instant)>,
     /// the reader's last pass over a frame (the overlays drawn only while it's going on: see `into_state`)
     stepped: Option<Instant>,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { buttons: Vec::new(), read_at: None, prompts: Vec::new(), layout: None, card: None, card_layout: None, stepped: None });
+static STATE: Mutex<State> = Mutex::new(State { buttons: Vec::new(), read_at: None, prompts: Vec::new(), layout: None, card: None, card_layout: None, card_seen: None, stepped: None });
 
 /// How long the overlays last with no pass of the reader over a frame (frames stopped, a page up: its pass ends
 /// before this one's): the prompts of a moment ago are not drawn over the next thing.
@@ -456,6 +458,46 @@ fn read_card(f: &FrameData, ocr: &Ocr, back: Box4) -> Option<Card> {
     })
 }
 
+/// Where a vehicle's card is over its BACK button (frame pixels): a fifth of the picture's width left of the button's
+/// right edge, from a fifth of its height above the button to just over it.
+fn card_band(f: &FrameData, back: Box4) -> Box4 {
+    let x1 = (back.0 + back.2).min(f.w);
+    let (x0, y0, y1) = (x1.saturating_sub(f.w * 19 / 100), back.1.saturating_sub(f.h * 20 / 100), back.1.saturating_sub(f.h * 3 / 100));
+    (x0, y0, x1 - x0, y1.saturating_sub(y0).max(1))
+}
+
+/// How much of a box (frame pixels) is dark (its brightest channel under 90), on a grid: a vehicle's card is a dark
+/// panel — 85 % in the user's three pictures of one, at three sizes; 0 to 40 % where a BACK had no card over it.
+fn dark_share(f: &FrameData, b: Box4) -> f64 {
+    let (mut n, mut dark) = (0u32, 0u32);
+    for j in 0..16u32 {
+        for i in 0..32u32 {
+            let (x, y) = ((b.0 + b.2 * (2 * i + 1) / 64).min(f.w - 1), (b.1 + b.3 * (2 * j + 1) / 32).min(f.h - 1));
+            n += 1;
+            dark += (lum(f, x, y) < 90) as u32;
+        }
+    }
+    dark as f64 / n.max(1) as f64
+}
+
+/// A card's white letters (frame pixels: its box), on a grid of 64 × 32: what changes when another vehicle is looked
+/// at, and not with the world round the card.
+fn card_letters(f: &FrameData, b: Box4) -> Vec<bool> {
+    let mut out = Vec::with_capacity(64 * 32);
+    for j in 0..32u32 {
+        for i in 0..64u32 {
+            let (x, y) = ((b.0 + b.2 * (2 * i + 1) / 128).min(f.w - 1), (b.1 + b.3 * (2 * j + 1) / 64).min(f.h - 1));
+            out.push(lum(f, x, y) > 160);
+        }
+    }
+    out
+}
+
+/// The same letters: under 2 % of the grid's points differ (a letter changed is more; the stream's noise, less).
+fn same_letters(a: &[bool], b: &[bool]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).filter(|(x, y)| x != y).count() * 50 < a.len()
+}
+
 /// A frame read as the reader reads it, all at once, for the tools (`--fork-hud`): its buttons, its prompts, and the
 /// vehicle's card over their BACK. Whatever the switches.
 pub fn read_frame(f: &FrameData, ocr: &Ocr) -> (Vec<Box4>, Vec<Prompt>, Option<Card>) {
@@ -498,14 +540,31 @@ pub fn step(f: &FrameData, ocr: &Ocr, known: &dyn Fn(&str) -> Option<String>, as
     } else {
         s.layout = None;
     }
-    // the vehicle's card, over the BACK button (read with the prompts, when the buttons moved)
+    // the vehicle's card, over the BACK button: read when a dark card is there and its letters changed (see
+    // `card_band`, `card_letters`) — not each pass a BACK is up with no card over it (130 ms a read, measured: each
+    // pass while it was up, before)
     if vehicle_on() {
-        if let Some(back) = s.prompts.iter().find(|p| p.en == "BACK").map(|p| p.icon) {
-            if s.card.is_none() || s.read_at.is_some_and(|t| t.elapsed() < Duration::from_millis(100)) {
-                s.card = read_card(f, ocr, back);
+        match s.prompts.iter().find(|p| p.en == "BACK").map(|p| p.icon) {
+            Some(back) if dark_share(f, card_band(f, back)) >= 0.6 => {
+                let area = s.card.as_ref().map(|c| c.rect).unwrap_or_else(|| card_band(f, back));
+                let letters = card_letters(f, area);
+                let again = match (&s.card, &s.card_seen) {
+                    // (a card read: again when its letters changed — another vehicle)
+                    (Some(_), Some((old, _))) => !same_letters(old, &letters),
+                    // (none found there: again a moment on)
+                    (None, Some((_, at))) => at.elapsed() >= Duration::from_millis(1500),
+                    _ => true,
+                };
+                if again {
+                    s.card = read_card(f, ocr, back);
+                    let area = s.card.as_ref().map(|c| c.rect).unwrap_or(area);
+                    s.card_seen = Some((card_letters(f, area), Instant::now()));
+                }
             }
-        } else {
-            s.card = None;
+            _ => {
+                s.card = None;
+                s.card_seen = None;
+            }
         }
         s.card_layout = s.card.as_ref().map(|c| {
             let (w, h) = (f.w as f64, f.h as f64);

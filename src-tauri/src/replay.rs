@@ -113,6 +113,10 @@ pub fn cli(args: &[String]) -> Option<i32> {
         let files: Vec<String> = args.iter().skip_while(|a| *a != "--fork-hud-words").skip(1).filter(|a| a.ends_with(".png") || a.ends_with(".jpg")).cloned().collect();
         return Some(finish(hud_words_study(&files)));
     }
+    if args.iter().any(|a| a == "--fork-hud-steps") {
+        let files: Vec<String> = args.iter().skip_while(|a| *a != "--fork-hud-steps").skip(1).filter(|a| a.ends_with(".png") || a.ends_with(".jpg")).cloned().collect();
+        return Some(finish(hud_steps(&files)));
+    }
     if args.iter().any(|a| a == "--fork-hud") {
         let files: Vec<String> = args.iter().skip_while(|a| *a != "--fork-hud").skip(1).filter(|a| a.ends_with(".png") || a.ends_with(".jpg")).cloned().collect();
         if files.is_empty() {
@@ -1211,6 +1215,37 @@ fn hud_words_study(files: &[String]) -> anyhow::Result<()> {
             let ms_wht = t1.elapsed().as_millis();
             println!("   button {b:?}: std {std:?} ({ms_std} ms) | x3 {x3:?} | outlined {outl:?} | white-or-colour {woc:?} | white x3 {wht:?} ({ms_wht} ms)");
         }
+    }
+    Ok(())
+}
+
+/// `--fork-hud-steps <frames>…`: the reader's own pass over each frame ten times, 100 ms apart, both switches on: the
+/// time of each pass (what the reading pays for the prompts and the card, frame by frame).
+fn hud_steps(files: &[String]) -> anyhow::Result<()> {
+    use vi_translator_core::fork::{hud, xbox_pages};
+    use vi_translator_core::frame::FrameData;
+    xbox_pages::set_switch(true);
+    xbox_pages::follow("xbox:probe");
+    hud::set_prompts(true);
+    hud::set_vehicle(true);
+    Ocr::init_thread();
+    let ocr = Ocr::new()?;
+    for file in files {
+        let img = image::open(file)?.to_rgba8();
+        let (w, h) = img.dimensions();
+        let f = FrameData { w, h, rgba: img.into_raw(), seq: 1 };
+        let mut times = Vec::new();
+        for _ in 0..10 {
+            let t = Instant::now();
+            hud::step(&f, &ocr, &|_| None, &mut |_| {}, false);
+            times.push(t.elapsed().as_millis());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let mut st = serde_json::json!({});
+        hud::into_state(&mut st);
+        let kinds: Vec<String> = st["fork_hud"].as_array().map(|a| a.iter().map(|x| x["id"].as_str().unwrap_or("").to_string()).collect()).unwrap_or_default();
+        println!("{file}: passes {times:?} ms; drawn {kinds:?}");
+        hud::step(&f, &ocr, &|_| None, &mut |_| {}, true);
     }
     Ok(())
 }
