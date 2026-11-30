@@ -195,8 +195,8 @@ pub fn off_screen(words: &mut Vec<crate::ocr::Word>, q: [(f64, f64); 4], screen:
 
 /// A phone's screen read (phone.rs `read_screen_at`; `words` in the crop of `screen`, the box round the screen in
 /// `rgba`, the frame being read), on a screen with its own corners: the shapes read as words left out (`drop_shapes`),
-/// the words off the screen (`off_screen`), and a word alone on its line given the box of its own letters
-/// (`tight_boxes`). Only on an Xbox with the fixes on.
+/// the words off the screen (`off_screen`), a word alone on its line given the box of its own letters (`tight_boxes`),
+/// and the marks far from it on its line left out (`apart_from_title`). Only on an Xbox with the fixes on.
 pub fn screen_words(words: &mut Vec<crate::ocr::Word>, rgba: &[u8], fw: u32, fh: u32, screen: Box4) {
     if !xbox_pages::fixes() || words.is_empty() {
         return;
@@ -204,10 +204,45 @@ pub fn screen_words(words: &mut Vec<crate::ocr::Word>, rgba: &[u8], fw: u32, fh:
     // (a screen with its own corners only — a phone's shape: a light sign or a doorway taken for a screen has none,
     // and its words are left as the original reads them. On one such, in the user's pictures, the words left once
     // its stretched letters went made a title: a chat, the original's own check for a phone, where there was none)
-    let Some(q) = crate::phone::screen_quad(rgba, fw, fh, screen) else { return };
+    let Some(q) = corners(rgba, fw, fh, screen) else { return };
     drop_shapes(words);
     off_screen(words, q, screen);
     tight_boxes(words, rgba, fw, fh, screen);
+    apart_from_title(words);
+}
+
+/// The screen's top word alone on its line (a chat's title) and the letter or two far from it on that line — the
+/// contact's picture or the back arrow read as letters, two of them in the user's pictures — left out: they joined
+/// the title, its box reached over the picture, and the original's look for the picture started past it. Further than
+/// two lines' height from the word (the original drops such a mark from a name's end too: "no part of the name").
+/// The messages' lines as read.
+pub fn apart_from_title(words: &mut Vec<crate::ocr::Word>) {
+    let alnum = |w: &crate::ocr::Word| w.text.chars().filter(|c| c.is_alphanumeric()).count();
+    let mut hs: Vec<u32> = words.iter().filter(|w| alnum(w) >= 3).map(|w| w.rect.3).collect();
+    hs.sort_unstable();
+    let Some(&lh) = hs.get(hs.len() / 2) else { return };
+    // (the screen's top line only: the chat's header — its title, the picture and the arrow beside it)
+    let Some(top) = words.iter().filter(|w| alnum(w) >= 3).min_by_key(|w| w.rect.1).cloned() else { return };
+    if words.iter().filter(|w| alnum(w) >= 3 && w.line == top.line).count() != 1 {
+        return;
+    }
+    let titles = [top];
+    let debug = std::env::var_os("VIT_DISK_DEBUG").is_some();
+    words.retain(|w| {
+        let n = alnum(w);
+        if n == 0 || n > 2 {
+            return true;
+        }
+        let apart = titles.iter().any(|t| {
+            let same_line = t.line == w.line || (w.rect.1 < t.rect.1 + t.rect.3 && t.rect.1 < w.rect.1 + w.rect.3);
+            let gap = if w.rect.0 >= t.rect.0 + t.rect.2 { w.rect.0 - (t.rect.0 + t.rect.2) } else { t.rect.0.saturating_sub(w.rect.0 + w.rect.2) };
+            same_line && gap > lh * 2
+        });
+        if debug && apart {
+            eprintln!("[fork-apart] {:?} at {:?}", w.text, w.rect);
+        }
+        !apart
+    });
 }
 
 /// The rows of a box's letters (frame pixels): the rows unlike the box's own colour (its pixels' median: mostly the
@@ -268,8 +303,9 @@ pub fn letters_rows(rgba: &[u8], fw: u32, fh: u32, b: Box4) -> Option<(u32, u32)
 /// of its own letters, when the reading's box for it is far taller: the title's box taken down to the header's lower
 /// edge (47 px over letters 14 tall in the console's picture) left 9 px between it and the first message, under the
 /// original's gap for a new piece, and the title went as the message's name — the chat no chat, its phone not shown.
-/// Its middle as the letters', its sides as read. (Only boxes over twice as tall as the letters' rows, and letters two
-/// thirds of a line's height to two lines: not a picture with a word on it, not a sliver.)
+/// Its middle as the letters', its sides as read. (Only boxes half again as tall as the letters' rows and more — a
+/// title's box 36 px over letters 19 tall made the original look for a contact's picture twice as big as it is, and
+/// it went unfound — and letters two thirds of a line's height to two lines: not a picture with a word on it.)
 pub fn tight_boxes(words: &mut [crate::ocr::Word], rgba: &[u8], fw: u32, fh: u32, screen: Box4) {
     let long = |w: &crate::ocr::Word| w.text.chars().filter(|c| c.is_alphanumeric()).count() >= 3;
     let mut hs: Vec<u32> = words.iter().filter(|w| long(w)).map(|w| w.rect.3).collect();
@@ -283,7 +319,7 @@ pub fn tight_boxes(words: &mut [crate::ocr::Word], rgba: &[u8], fw: u32, fh: u32
     for w in words.iter_mut().filter(|w| long(w) && per_line.get(&w.line) == Some(&1)) {
         let frame_box = (w.rect.0 + screen.0, w.rect.1 + screen.1, w.rect.2, w.rect.3);
         let Some((y, h)) = letters_rows(rgba, fw, fh, frame_box) else { continue };
-        if h * 2 > w.rect.3 || h * 3 < lh * 2 || h > lh * 2 {
+        if h * 3 > w.rect.3 * 2 || h * 3 < lh * 2 || h > lh * 2 {
             continue;
         }
         if debug {
@@ -292,6 +328,52 @@ pub fn tight_boxes(words: &mut [crate::ocr::Word], rgba: &[u8], fw: u32, fh: u32
         w.rect.1 = y - screen.1;
         w.rect.3 = h;
     }
+}
+
+// ------------------------------------------------------------------------------------- the screen's own corners, once a frame
+
+thread_local! {
+    /// The last screen's corners found (the original's `screen_quad`), with what they were found in: the frame's
+    /// buffer, its size, the box, a few of its pixels — the same frame and box, the same corners.
+    static CORNERS: std::cell::RefCell<Option<((usize, u32, u32, Box4, u64), Option<[(f64, f64); 4]>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The screen's own corners in a frame (the original's `phone::screen_quad`), found once for the same frame and box:
+/// the reading asks for them on each of its rows' colours.
+pub fn corners(rgba: &[u8], fw: u32, fh: u32, screen: Box4) -> Option<[(f64, f64); 4]> {
+    let mut h: u64 = 1469598103934665603;
+    for k in 0..16u32 {
+        let (x, y) = ((screen.0 + screen.2 * (k % 4 + 1) / 5).min(fw - 1), (screen.1 + screen.3 * (k / 4 + 1) / 5).min(fh - 1));
+        let i = ((y * fw + x) * 4) as usize;
+        for c in 0..3 {
+            h = (h ^ rgba[i + c] as u64).wrapping_mul(1099511628211);
+        }
+    }
+    let key = (rgba.as_ptr() as usize, fw, fh, screen, h);
+    if let Some(q) = CORNERS.with(|c| c.borrow().as_ref().filter(|(k, _)| *k == key).map(|(_, q)| *q)) {
+        return q;
+    }
+    let q = crate::phone::screen_quad(rgba, fw, fh, screen);
+    CORNERS.with(|c| *c.borrow_mut() = Some((key, q)));
+    q
+}
+
+/// Where the screen itself starts on row `y` (phone.rs `screen_bg`, frame pixels): its own left side, from its
+/// corners. The original looks for the screen's colour from the left of the box round it, the first light pixel:
+/// held tilted and read upright, the box takes in the phone's frame — light grey on the user's phone — and the
+/// "screen's colour" was the frame's. Then the contact's picture beside the title, as unlike the frame as the screen,
+/// went unfound (in 11 of 12 pictures), a label was told from a bubble by the frame's colour, and the TV's phone was
+/// drawn the frame's grey. None (as the original) with no corners, or with the box the screen itself.
+pub fn screen_left(rgba: &[u8], fw: u32, fh: u32, screen: Box4, y: u32) -> Option<u32> {
+    if !xbox_pages::fixes() {
+        return None;
+    }
+    let q = corners(rgba, fw, fh, screen)?;
+    let (a, b) = (q[3], q[0]);
+    let t = if (a.1 - b.1).abs() < 1.0 { 0.0 } else { (y as f64 - a.1) / (b.1 - a.1) };
+    let x = a.0 + (b.0 - a.0) * t.clamp(0.0, 1.0);
+    let x = x.round().max(0.0) as u32;
+    (x > screen.0 + 2 && x < screen.0 + screen.2 / 3).then_some(x)
 }
 
 // ------------------------------------------------------------------------------------- a message's text colour
@@ -873,5 +955,51 @@ mod tests {
         text_colours(&mut link, &blue, fw, fh);
         xbox_pages::test_active(None);
         assert_eq!(link[0].look.fg, [40, 90, 200]);
+    }
+
+    #[test]
+    fn fork_the_screens_colour_is_the_screens_not_its_frames() {
+        // a phone held tilted, read upright in the box round it: its light grey frame, a dark ring, the screen
+        let (fw, fh) = (360u32, 400u32);
+        let mut rgba = vec![0u8; (fw * fh * 4) as usize];
+        for (k, px) in rgba.chunks_mut(4).enumerate() {
+            let (x, y) = (k as u32 % fw, k as u32 / fw);
+            let c = if (100..260).contains(&x) && (60..340).contains(&y) {
+                [225, 210, 198]
+            } else if (97..263).contains(&x) && (57..343).contains(&y) {
+                [30, 30, 30]
+            } else if (90..270).contains(&x) && (50..350).contains(&y) {
+                [170, 170, 170]
+            } else {
+                [40, 45, 40]
+            };
+            px.copy_from_slice(&[c[0], c[1], c[2], 255]);
+        }
+        let boxed = (80, 50, 200, 300);
+        // (the original's: the frame's colour)
+        assert_eq!(crate::phone::screen_bg(&rgba, fw, fh, boxed, 100, 140), [170, 170, 170]);
+        xbox_pages::test_active(Some(true));
+        assert_eq!(crate::phone::screen_bg(&rgba, fw, fh, boxed, 100, 140), [225, 210, 198]);
+        // the box the screen itself (a phone held upright): as the original
+        assert_eq!(screen_left(&rgba, fw, fh, (100, 60, 160, 280), 120), None);
+        xbox_pages::test_active(None);
+    }
+
+    #[test]
+    fn fork_marks_far_from_a_chats_title_on_its_line_are_left_out() {
+        let mut words = vec![
+            word("al", (5, 12, 30, 20), 0),
+            word("Contact", (100, 10, 58, 18), 0),
+            word("o&", (230, 12, 29, 22), 0),
+            word("Lorem", (20, 60, 50, 15), 1),
+            word("a", (200, 60, 9, 12), 1),
+            word("ipsum", (20, 84, 50, 15), 2),
+        ];
+        apart_from_title(&mut words);
+        assert_eq!(words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), ["Contact", "Lorem", "a", "ipsum"]);
+        // a name of two words, the second short and near: a name
+        let mut name = vec![word("Uncle", (100, 10, 50, 18), 0), word("Jo", (156, 10, 20, 18), 0), word("Lorem", (20, 60, 50, 15), 1)];
+        apart_from_title(&mut name);
+        assert_eq!(name.len(), 3);
     }
 }

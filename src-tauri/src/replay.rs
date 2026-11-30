@@ -1175,6 +1175,8 @@ fn phone_probe(files: &[String], fixes: bool, marked: Option<PathBuf>) -> anyhow
         println!("quad {:?}", read.quad.map(r));
         println!("quad_in_pieces {:?}", read.quad_in_pieces.map(r));
         println!("photos {:?} stickers {:?}", read.photos, read.stickers);
+        let fr: &[u8] = read.upright.as_deref().unwrap_or(&rgba[..]);
+        println!("screen_bg {:?}", phone::screen_bg(fr, w, h, scr, scr.1, scr.1 + scr.3));
         for (k, p) in read.pieces.iter().enumerate() {
             let uv = read.on_screen(p.rect).map(|v| v.map(|x| (x * 1000.0).round() / 1000.0));
             println!("{k}: {}rect {:?} uv {:?} name {:?} emoji {:?} avatar {:?} bg {:?} fg {:?} en {:?}", if p.title { "TITLE " } else { "" }, p.rect, uv, p.name, p.emoji, p.avatar, p.look.bg, p.look.fg, p.en);

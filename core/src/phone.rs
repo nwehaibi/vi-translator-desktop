@@ -84,7 +84,9 @@ pub fn screen_bg(rgba: &[u8], fw: u32, fh: u32, screen: (u32, u32, u32, u32), y0
     let mut v: Vec<[u8; 3]> = Vec::new();
     for y in (a..b.max(a + 1)).step_by(2) {
         let y = y.min(fh - 1);
-        if let Some(x) = (sx..(sx + sw / 3).min(fw)).find(|&x| light(px(rgba, fw, x, y))) {
+        // fork: on an Xbox, from where the screen itself starts on the row (a tilted phone's box takes in its frame: fork/phone_fix.rs)
+        let from = crate::fork::phone_fix::screen_left(rgba, fw, fh, screen, y).unwrap_or(sx);
+        if let Some(x) = (from..(sx + sw / 3).min(fw)).find(|&x| light(px(rgba, fw, x, y))) {
             let p = px(rgba, fw, (x + 6).min(fw - 1), y);
             if light(p) {
                 v.push(p);
