@@ -275,6 +275,10 @@ fn replay(video: &str, o: &ReplayOptions) -> anyhow::Result<()> {
     let (w, h) = video_size(video)?;
     let work = o.work.clone().unwrap_or_else(|| std::env::temp_dir().join(format!("vit-replay-{}", std::process::id())));
     let paths = working_copy(&work, &o.data, &o.db)?;
+    // (this copy's switches as the app applies them at start: the Xbox layer, its fixes; the log is the collector's)
+    let mut fork = vi_translator_core::fork::settings::load(&paths.data);
+    fork.line_log = false;
+    crate::fork_cmds::apply(&paths.data, &fork);
     let mut cfg = Config::load(&paths.config);
     // (nothing downloaded: the cached downloads only)
     cfg.server_url = "http://127.0.0.1:9".into();

@@ -1601,7 +1601,8 @@ pub fn text_with_icons(c: &Crop, words: &[Word]) -> (String, Vec<String>, Option
         for y in y0..y1 {
             for x in x0..x1 {
                 let i = ((y * c.w + x) * 4) as usize;
-                if c.rgba[i].max(c.rgba[i + 1]).max(c.rgba[i + 2]) > 200 {
+                if c.rgba[i].max(c.rgba[i + 1]).max(c.rgba[i + 2]) > crate::fork::xbox_pages::icon_light(200) {
+                    // fork: (on an Xbox, at its stream's levels: fork/xbox_pages.rs)
                     (tx0, ty0, tx1, ty1, n) = (tx0.min(x), ty0.min(y), tx1.max(x), ty1.max(y), n + 1);
                 }
             }
@@ -1696,7 +1697,7 @@ pub fn text_with_icons(c: &Crop, words: &[Word]) -> (String, Vec<String>, Option
         samples.sort_unstable();
         let bg = samples.get(samples.len() / 2).copied().unwrap_or(0) as u32;
         // icons and text are near-white; lamps or sky behind the see-through box are dimmer
-        let thr = (bg + 80).clamp(220, 245) as u8;
+        let thr = crate::fork::xbox_pages::icon_light((bg + 80).clamp(220, 245) as u8); // fork: on an Xbox, at its stream's levels
         thr_used = thr;
         let bright = |x: u32, y: u32| lum(x, y) > thr;
         // Connected groups of near-white pixels that aren't part of a word. (Grouping by columns

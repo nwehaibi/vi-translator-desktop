@@ -1591,7 +1591,9 @@ impl Reader {
                         .map(|scr| {
                             let mut last = PHONE_SCREEN.lock().unwrap();
                             let prev = last.map(|(r, _)| r);
+                            let fork_found = scr; // fork: measurement log (the box found, before it's made steady)
                             let scr = crate::phone::steady_screen(&mut last, scr, Instant::now());
+                            crate::fork::evidence::phone_box(fork_found, scr); // fork: measurement log (fork/evidence.rs)
                             // (the phone somewhere else now — turned to, walked with: its rows as read there, not
                             // the ones remembered from the last place, which came back as doubles)
                             if prev.is_some_and(|p| p.0.abs_diff(scr.0) > scr.2 / 5 || p.1.abs_diff(scr.1) > scr.3 / 5) {
@@ -1952,6 +1954,7 @@ impl Reader {
                                 // (put away: gone a moment after it was last seen, not on a frame it was missed)
                                 let gone = ctx.live.phone_seen.lock().unwrap().is_none_or(|t| now.saturating_duration_since(t) > Duration::from_millis(300));
                                 if gone && up.is_some() {
+                                    crate::fork::evidence::phone_state(&serde_json::Value::Null, Vec::new()); // fork: measurement log (put away)
                                     *up = None;
                                     *ctx.live.chat_read.lock().unwrap() = None;
                                     ctx.live.phone_active.store(false, std::sync::atomic::Ordering::Relaxed);

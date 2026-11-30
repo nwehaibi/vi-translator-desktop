@@ -13,6 +13,7 @@ const GAME: &str = "gta6";
 pub const XBOX_WINDOW: &str = "Xbox — VI Translator";
 
 static SWITCH: AtomicBool = AtomicBool::new(false);
+static FIXES_OFF: AtomicBool = AtomicBool::new(false);
 static XBOX: AtomicBool = AtomicBool::new(false);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
@@ -28,6 +29,20 @@ pub fn set_switch(on: bool) {
     update();
 }
 
+/// The fixes over the layer turned off for comparing (fork-settings.json: `xbox_fixes_off`): the layer's own way then.
+pub fn set_fixes_off(off: bool) {
+    if FIXES_OFF.swap(off, Ordering::Relaxed) != off {
+        // (the layer's own fixes are in its script: loaded again with them on or off)
+        crate::pagescript::GENERATION.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// The layer on, with this copy's fixes over it (page_keep, a help line's icons at the stream's levels, a misread tab
+/// named, the map's own icons): all but while they're turned off for comparing.
+pub fn fixes() -> bool {
+    active() && !FIXES_OFF.load(Ordering::Relaxed)
+}
+
 /// The source in use (each reading pass: two comparisons).
 pub fn follow(source: &str) {
     XBOX.store(is_xbox(source), Ordering::Relaxed);
@@ -36,7 +51,22 @@ pub fn follow(source: &str) {
 
 /// The layer on now: the switch on and an Xbox the source.
 pub fn active() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_ACTIVE.with(|c| c.get()) {
+        return on;
+    }
     ACTIVE.load(Ordering::Relaxed)
+}
+
+// (a test's own thread as if the layer were on or off, other tests untouched: each test runs on a thread of its own)
+#[cfg(test)]
+thread_local! {
+    static TEST_ACTIVE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn test_active(on: Option<bool>) {
+    TEST_ACTIVE.with(|c| c.set(on));
 }
 
 fn wanted(switch: bool, source_is_xbox: bool) -> bool {
@@ -65,6 +95,15 @@ pub fn bubble_light(grey: u8, tinted: u8) -> (u8, u8) {
     if active() { (on_the_stream(grey), on_the_stream(tinted)) } else { (grey, tinted) }
 }
 
+/// A light level the engine's own icon checks in a line read (ocr.rs: a solid bright shape between the words, an
+/// OCR "word" that is a solid shape) count as an icon from: as the original has it, or, while the layer is on, as an
+/// Xbox's stream shows it. The game draws its Xbox buttons white (255): on the stream they are ~205, under every
+/// level the original's checks start from (220 to 245, and 200), so no white button in a line was ever found by its
+/// shape on an Xbox (only one in a space wide enough between two words, cut as it is).
+pub fn icon_light(level: u8) -> u8 {
+    if fixes() { on_the_stream(level) } else { level }
+}
+
 /// The app's own PlayStation pictures for the game's icons in a line read (ocr.rs): not on an Xbox (its own
 /// buttons cut from the line instead, as the game draws them).
 pub fn carried_icons() -> bool {
@@ -74,7 +113,8 @@ pub fn carried_icons() -> bool {
 /// The script with the layer after it (the script's first lines — its version, the app version it needs — as
 /// they are).
 pub fn with_layer(script: &str) -> String {
-    format!("{script}\n;\n{LAYER}")
+    // (the layer's own fixes, on unless turned off for comparing: see `fixes`)
+    format!("{script}\n;\nglobalThis.__fork_fixes = {};\n{LAYER}", !FIXES_OFF.load(Ordering::Relaxed))
 }
 
 /// The game's pages with the layer, while it's on and for its game: the script the app chose and checked, then
@@ -184,10 +224,132 @@ mod tests {
     }
 
     #[test]
+    fn fork_a_selected_tab_read_as_another_word_is_named_by_its_neighbours() {
+        // the hub's row read with its selected tab "HAP" (the map's "MAP" on an Xbox picture; the translator made it
+        // «هاب», and the map was read as an ordinary page): named MAP by the tabs either side, as the script names a
+        // selected tab it couldn't read; a tab read right stays; too few tabs read either side: left as read
+        let test = r#";pages.add({ id: "t_tabs", present(f) {
+            const row = (sel, names) => names.map((en, i) => ({ en, ar: "", rect: { x: 0.3 + i * 0.1 }, selected: i === sel }));
+            const misread = __fork_name_selected(row(1, ["JASON & LUCIA", "HAP", "BRIEF", "PROGRESS"]), TAB_NAMES, null);
+            const right = __fork_name_selected(row(2, ["JASON & LUCIA", "MAP", "BRIEF", "PROGRESS"]), TAB_NAMES, null);
+            const alone = __fork_name_selected(row(0, ["HAP", "BRIEF"]), TAB_NAMES, null);
+            const settings = __fork_name_selected(row(2, ["CONTROL SCHEME", "CONTROLLER", "GAMEPIAY", "DISPLAY"]), TAB_NAMES, null);
+            return { misread: misread[1].en, ar: misread[1].ar, mapAr: ownWord("MAP"), right: right[2].en, alone: alone[0].en, settings: settings[2].en,
+                     wrapped: typeof readTabs === "function" && String(readTabs).includes("nameSelected") };
+        } });"#;
+        let p = Pages::load(&format!("{}\n{test}", with_layer(SCRIPT))).expect("loads");
+        let f = FrameData { w: 64, h: 36, rgba: vec![0; 64 * 36 * 4], seq: 1 };
+        let k = present(&p, "t_tabs", &f).expect("probed");
+        assert_eq!(k["misread"], "MAP", "{k}");
+        // (its Arabic the script's own word for the tab, in the app's language: none in a test's English)
+        assert_eq!(k["ar"], k["mapAr"], "{k}");
+        assert_eq!(k["right"], "BRIEF");
+        assert_eq!(k["alone"], "HAP", "too few neighbours read: as read");
+        assert_eq!(k["settings"], "GAMEPLAY", "{k}");
+        assert_eq!(k["wrapped"], true);
+    }
+
+    #[test]
+    fn fork_the_maps_buttons_get_xboxs_own_icons_by_name() {
+        let test = r#";pages.add({ id: "t_map", present(f) {
+            const out = __fork_map_icons([
+                { en: "EXIT", icon_rect: { x: 0.9, y: 0.9, w: 0.02, h: 0.03 }, icon: "data:image/png;base64,CUT" },
+                { en: "2D VIEW", icon_rect: { x: 0.9, y: 0.8, w: 0.02, h: 0.03 } },
+                { en: "RECENTER", icon_rect: { x: 0.9, y: 0.7, w: 0.02, h: 0.03 } },
+                { en: "SET DESTINATION", icon_rect: { x: 0.9, y: 0.85, w: 0.02, h: 0.03 } },
+                { en: "ADD MARKER", icon_rect: { x: 0.9, y: 0.75, w: 0.02, h: 0.03 } },
+                { en: "LEGEND", icon_rect: { x: 0.9, y: 0.6, w: 0.02, h: 0.03 }, icon: "data:image/png;base64,KEPT" },
+                { en: "EXIT" },
+            ]);
+            return { icons: out.map((b) => b.icon || null), wrapped: typeof mapPieces === "function" && String(mapPieces).includes("mapIcons") };
+        } });"#;
+        let p = Pages::load(&format!("{}\n{test}", with_layer(SCRIPT))).expect("loads");
+        let f = FrameData { w: 64, h: 36, rgba: vec![0; 64 * 36 * 4], seq: 1 };
+        let k = present(&p, "t_map", &f).expect("probed");
+        let icons: Vec<Option<String>> = k["icons"].as_array().unwrap().iter().map(|v| v.as_str().map(String::from)).collect();
+        // each its own Xbox icon, a real picture of the game's size (B, the right stick pressed, the left stick pressed, A, X)
+        let pics: Vec<image::RgbaImage> = icons[..5]
+            .iter()
+            .map(|u| {
+                let u = u.as_deref().expect("an icon");
+                assert!(u.starts_with("data:image/png;base64,"), "{u}");
+                use base64::Engine as _;
+                image::load_from_memory(&base64::engine::general_purpose::STANDARD.decode(&u[22..]).unwrap()).unwrap().to_rgba8()
+            })
+            .collect();
+        assert!(pics.iter().all(|p| (55..=66).contains(&p.width()) && (55..=66).contains(&p.height())));
+        // (five different pictures; see-through round them, solid in the middle)
+        for (i, a) in pics.iter().enumerate() {
+            assert_eq!(a.get_pixel(0, 0)[3], 0, "corner of icon {i}");
+            assert_eq!(a.get_pixel(a.width() / 2, a.height() / 2)[3], 255, "middle of icon {i}");
+            for b in &pics[i + 1..] {
+                assert!(a.as_raw() != b.as_raw());
+            }
+        }
+        // what isn't the map's own buttons: as the script made it; a button with no place for an icon: none
+        assert_eq!(icons[5].as_deref(), Some("data:image/png;base64,KEPT"));
+        assert_eq!(icons[6], None);
+        assert_eq!(k["wrapped"], true);
+    }
+
+    #[test]
+    fn fork_a_white_button_in_a_help_line_is_found_at_an_xboxs_levels() {
+        use crate::ocr::{text_with_icons, Crop, Word};
+        // a line on the help box's dark grey at an Xbox stream's levels (white 205): "ⓧ Press hold button", the
+        // button a white disc with a dark mark at the line's start (a line wrapped before it): no word on its left,
+        // so the original's search in a space between two words can't find it — only its shape can
+        let (w, h) = (320u32, 60u32);
+        let mut rgba = vec![0u8; (w * h * 4) as usize];
+        for p in rgba.chunks_mut(4) {
+            p.copy_from_slice(&[45, 45, 45, 255]);
+        }
+        let mut put = |x: u32, y: u32, v: u8| {
+            let i = ((y * w + x) * 4) as usize;
+            rgba[i..i + 3].copy_from_slice(&[v, v, v]);
+        };
+        let words = [("Press", 40u32, 80u32), ("hold", 130, 60), ("button", 200, 90)];
+        for &(_, x, ww) in &words {
+            for y in 18..42 {
+                for xx in (x..x + ww).step_by(3) {
+                    put(xx, y, 205);
+                }
+            }
+        }
+        // the button: a disc 18 px across centred at (21, 30), a dark mark in its middle
+        for y in 21..39u32 {
+            for x in 12..30u32 {
+                let (dx, dy) = (x as f64 + 0.5 - 21.0, y as f64 + 0.5 - 30.0);
+                if dx * dx + dy * dy <= 81.0 {
+                    put(x, y, if dx.abs() < 2.5 && dy.abs() < 5.0 { 20 } else { 205 });
+                }
+            }
+        }
+        let c = Crop { w, h, rgba };
+        let ws: Vec<Word> = words.iter().map(|&(t, x, ww)| Word { text: t.into(), rect: (x, 18, ww, 24), line: 0 }).collect();
+        // the original's levels: the button never found (its whites under 220)
+        test_active(Some(false));
+        let (text, icons, _) = text_with_icons(&c, &ws);
+        assert_eq!((text.as_str(), icons.len()), ("Press hold button", 0));
+        // on an Xbox: found where it is, before "Press", and cut out
+        test_active(Some(true));
+        let (text, icons, _) = text_with_icons(&c, &ws);
+        test_active(None);
+        assert_eq!(text, "⟦1⟧ Press hold button");
+        assert_eq!(icons.len(), 1);
+        assert!(icons[0].contains("data:image/png;base64,"), "{}", &icons[0][..icons[0].len().min(60)]);
+    }
+
+    #[test]
     fn fork_the_streams_levels_for_the_engines_own_checks() {
         // (the bubble's grey, 140 to 230 in the game's own picture: ~108 to 186 on the stream)
         assert_eq!((on_the_stream(140), on_the_stream(195)), (105, 152));
         assert!(on_the_stream(230) >= 180 && on_the_stream(0) == 0 && on_the_stream(255) <= 207);
+        // (the icon checks in a line: the original's levels unless the layer is on)
+        test_active(Some(false));
+        assert_eq!((icon_light(220), icon_light(200)), (220, 200));
+        test_active(Some(true));
+        assert_eq!((icon_light(220), icon_light(245), icon_light(200)), (174, 195, 157));
+        test_active(None);
     }
 
     #[test]

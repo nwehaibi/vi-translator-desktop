@@ -10,6 +10,7 @@ pub const NOTIFY_ONLY: &str = "This copy (Xbox) doesn't install updates of the o
 /// the evidence recorder's.
 pub fn apply(data_dir: &std::path::Path, s: &settings::ForkSettings) {
     linelog::configure_file(s.line_log.then(|| data_dir.join(linelog::DIR)), s.line_log_mb);
+    vi_translator_core::fork::xbox_pages::set_fixes_off(s.xbox_fixes_off);
     vi_translator_core::fork::xbox_pages::set_switch(s.xbox_pages);
     vi_translator_core::fork::evidence::set_on(s.evidence);
 }

@@ -7,7 +7,7 @@
 //!   English and Arabic, its icons counted, its pictures left out); a followed page's checks (`page_check`:
 //!   what the original's own tests found changed on screen, and by how much); a page's layout as it goes up
 //!   (`page_layout`); the phone's pieces as read and as shown (`phone_state`: the English read next to the
-//!   Arabic, where only the Arabic goes to the TV);
+//!   Arabic, where only the Arabic goes to the TV) and its screen's box, found and kept (`phone_box`);
 //! - a moment marked (the app's button, the home-network page's 🚩, or a check of the app's own): the app
 //!   saves the frames it read around it and the states the TVs were sent (src-tauri's fork_evidence.rs),
 //!   while this copy's switch for it is on (fork-settings.json: `evidence`, off by default).
@@ -278,6 +278,26 @@ pub fn phone_state(v: &Value, read: Vec<Value>) {
 /// A piece of the phone as read, for `phone_state`.
 pub fn phone_piece(en: &str, rect: (u32, u32, u32, u32), title: bool, avatar: bool, emoji: usize) -> Value {
     json!({ "en": linelog::excerpt(en), "rect": [rect.0, rect.1, rect.2, rect.3], "title": title, "avatar": avatar, "emoji": emoji })
+}
+
+static PHONE_BOX: Mutex<Option<(Instant, [u32; 8])>> = Mutex::new(None);
+
+/// The phone's screen this pass: the box found (`found`) and the one kept (`kept`, made steady by the original's
+/// `phone::steady_screen`): logged when either changes (at most every 100 ms), so a phone growing and shrinking
+/// shows which of the two moved.
+pub fn phone_box(found: (u32, u32, u32, u32), kept: (u32, u32, u32, u32)) {
+    if !linelog::on() {
+        return;
+    }
+    let now = [found.0, found.1, found.2, found.3, kept.0, kept.1, kept.2, kept.3];
+    {
+        let mut last = PHONE_BOX.lock().unwrap();
+        if last.as_ref().is_some_and(|(t, b)| *b == now || t.elapsed().as_millis() < 100) {
+            return;
+        }
+        *last = Some((Instant::now(), now));
+    }
+    linelog::emit("phone_box", json!({ "found": &now[..4], "kept": &now[4..] }));
 }
 
 static MARKS: AtomicU64 = AtomicU64::new(0);

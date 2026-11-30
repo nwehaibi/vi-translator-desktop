@@ -57,7 +57,7 @@ fn translated(ar: &str, en: &str) -> bool {
 /// of a page; does nothing unless the Xbox layer is on and it's the same page, followed like a menu.
 pub fn stabilize(frame: &FrameData, old: Option<&ScreenLayout>, new: Option<&mut ScreenLayout>) {
     let Some(new) = new else { return };
-    if !xbox_pages::active() {
+    if !xbox_pages::fixes() {
         return;
     }
     let kept = read_again(&mut TITLE.lock().unwrap(), frame, old, new);
@@ -250,7 +250,7 @@ mod tests {
     #[test]
     fn nothing_changes_without_the_xbox_layer() {
         // (the switch is off unless the app turns it on: no test here turns it on)
-        assert!(!xbox_pages::active());
+        assert!(!xbox_pages::active() && !xbox_pages::fixes());
         let f = frame(SETTINGS);
         let first = shown(page(&f, "SETTINGS", ["DISPLAY", "AUDIO"], &["Back"]));
         let mut again = page(&f, "SETTlNGS", ["DISPLAY", "AUDlO"], &[]);
