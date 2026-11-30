@@ -128,3 +128,13 @@ jobs:
           mkdir -p "$RUNNER_TEMP/pw"
           (cd "$RUNNER_TEMP/pw" && npm init -y > /dev/null && npm install --no-audit --no-fund --silent playwright@1.63.0 && npx playwright install --with-deps chromium > /dev/null)
           NODE_PATH="$RUNNER_TEMP/pw/node_modules" node .fork/tests/ui-release.cjs "$RUNNER_TEMP/window-fixture.json"
+      # (the TV page with this copy's overlays — the subtitles, a help line, the phone, the prompts, a vehicle's card,
+      # a page — at 1920 × 1080 and 1280 × 720: no text of this copy's cut off or off the screen, the Arabic right to
+      # left, this copy's overlays clear of the original's text, gone with their state and under a page; the page for
+      # old TV browsers too)
+      - name: The TV page draws this copy's overlays clear of the rest
+        run: |
+          set -euo pipefail
+          cargo run -q --manifest-path core/Cargo.toml --example fork_tv_state > "$RUNNER_TEMP/tv-state.json"
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" node .fork/tests/tv-render.cjs "$RUNNER_TEMP/tv-state.json"
+          TV_PAGE=legacy NODE_PATH="$RUNNER_TEMP/pw/node_modules" node .fork/tests/tv-render.cjs "$RUNNER_TEMP/tv-state.json"

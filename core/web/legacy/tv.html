@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 50d4e3d293053ac8905cdd4f03abe156425ab109a7e32fe899c162a9c4ed54e1): don't edit by hand -->
+<!-- Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 479de33347dfb8b33427d3e06b9045a2f9a0317902da469b8fe8ef6fb2121780): don't edit by hand -->
 <html lang="ar">
   <head>
     <meta charset="utf-8" />
@@ -126,15 +126,63 @@ function draw() {
           width: W + "px",
           height: H + "px"
         });
+        el.setAttribute("data-fork", L.fork_kind || "prompts");
         areasEl.appendChild(el);
-        if (L.fork_kind === "vehicle") forkVehicle(el, L, W, H, state.profile_opts || {});else AS.renderScreen(el, L, [], state.profile_opts || {});
+        try {
+          if (L.fork_kind === "vehicle") forkVehicle(el, L, W, H, state.profile_opts || {});else AS.renderScreen(el, L, [], state.profile_opts || {});
+        } catch (e) {
+          el.remove();
+        }
       }
     } catch (err) {
       _iterator2.e(err);
     } finally {
       _iterator2.f();
     }
+    forkMakeWay(H);
   }
+}
+function forkMakeWay(H) {
+  var texty = function texty(e) {
+    return Array.prototype.some.call(e.childNodes, function (n) {
+      return n.nodeType === 3 && n.textContent.trim();
+    });
+  };
+  var meets = function meets(r, b) {
+    return Math.min(r.right, b.right) - Math.max(r.left, b.left) > 1 && Math.min(r.bottom, b.bottom) - Math.max(r.top, b.top) > 1;
+  };
+  var lines = Array.prototype.filter.call(areasEl.querySelectorAll("*"), function (e) {
+    return texty(e) && !e.closest("[data-fork]");
+  }).map(function (e) {
+    return e.getBoundingClientRect();
+  }).filter(function (r) {
+    return r.width && r.height;
+  });
+  var card = areasEl.querySelector('[data-fork="vehicle"] > div');
+  if (card) {
+    var r = card.getBoundingClientRect();
+    var met = lines.filter(function (b) {
+      return meets(r, b);
+    });
+    if (met.length) {
+      var up = r.bottom - Math.min.apply(null, met.map(function (b) {
+        return b.top;
+      })) + H * 0.01;
+      if (r.top - up >= 0) card.style.top = parseFloat(card.style.top) - up + "px";
+      var now = card.getBoundingClientRect();
+      if (r.top - up < 0 || lines.some(function (b) {
+        return meets(now, b);
+      })) card.style.visibility = "hidden";
+    }
+  }
+  var cardBox = card && card.style.visibility !== "hidden" ? [card.getBoundingClientRect()] : [];
+  Array.prototype.forEach.call(areasEl.querySelectorAll('[data-fork="prompts"] *'), function (t) {
+    if (!texty(t)) return;
+    var r = t.getBoundingClientRect();
+    if (lines.concat(cardBox).some(function (b) {
+      return meets(r, b);
+    })) (t.parentElement && !t.parentElement.hasAttribute("data-fork") ? t.parentElement : t).style.visibility = "hidden";
+  });
 }
 function forkVehicle(root, L, W, H, opts) {
   var rows = (L.rows || []).filter(function (r) {
@@ -181,9 +229,13 @@ function forkVehicle(root, L, W, H, opts) {
       justifyContent: "space-between",
       padding: pad * 0.6 + "px " + pad + "px",
       borderTop: i ? "1px solid rgba(255, 255, 255, 0.35)" : "none",
-      minHeight: rowH * 0.8 + "px"
+      minHeight: rowH * 0.8 + "px",
+      gap: pad * 1.5 + "px"
     });
     var t = document.createElement("span");
+    Object.assign(t.style, {
+      flexShrink: "0"
+    });
     t.textContent = x.ar || x.en;
     var v = document.createElement("span");
     Object.assign(v.style, {

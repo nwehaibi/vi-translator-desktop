@@ -81,11 +81,45 @@
           for (const L of state.fork_hud) {
             const el = document.createElement("div");
             Object.assign(el.style, { position: "absolute", left: "0", top: "0", width: W + "px", height: H + "px" });
+            el.setAttribute("data-fork", L.fork_kind || "prompts");
             areasEl.appendChild(el);
-            if (L.fork_kind === "vehicle") forkVehicle(el, L, W, H, state.profile_opts || {});
-            else AS.renderScreen(el, L, [], state.profile_opts || {});
+            // (each on its own: one that can't be drawn is left out, the subtitles and the phone drawn as ever)
+            try {
+              if (L.fork_kind === "vehicle") forkVehicle(el, L, W, H, state.profile_opts || {});
+              else AS.renderScreen(el, L, [], state.profile_opts || {});
+            } catch (e) {
+              el.remove();
+            }
+          }
+          forkMakeWay(H);
+        }
+      }
+
+      // fork: the dialogue first — this copy's overlays out of the way of the original's text (a subtitle, a help line, the phone):
+      // the vehicle's card moved up above the line it meets (left out if there's no room), a prompt's Arabic that meets
+      // a line or the card left out (the game's own prompt is there in English)
+      function forkMakeWay(H) {
+        const texty = (e) => Array.prototype.some.call(e.childNodes, (n) => n.nodeType === 3 && n.textContent.trim());
+        const meets = (r, b) => Math.min(r.right, b.right) - Math.max(r.left, b.left) > 1 && Math.min(r.bottom, b.bottom) - Math.max(r.top, b.top) > 1;
+        // (the lines, and whatever else of the original's is drawn: the phone)
+        const lines = Array.prototype.filter.call(areasEl.querySelectorAll("*"), (e) => texty(e) && !e.closest("[data-fork]")).map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.height);
+        const card = areasEl.querySelector('[data-fork="vehicle"] > div');
+        if (card) {
+          const r = card.getBoundingClientRect();
+          const met = lines.filter((b) => meets(r, b));
+          if (met.length) {
+            const up = r.bottom - Math.min.apply(null, met.map((b) => b.top)) + H * 0.01;
+            if (r.top - up >= 0) card.style.top = parseFloat(card.style.top) - up + "px";
+            const now = card.getBoundingClientRect();
+            if (r.top - up < 0 || lines.some((b) => meets(now, b))) card.style.visibility = "hidden";
           }
         }
+        const cardBox = card && card.style.visibility !== "hidden" ? [card.getBoundingClientRect()] : [];
+        Array.prototype.forEach.call(areasEl.querySelectorAll('[data-fork="prompts"] *'), (t) => {
+          if (!texty(t)) return;
+          const r = t.getBoundingClientRect();
+          if (lines.concat(cardBox).some((b) => meets(r, b))) (t.parentElement && !t.parentElement.hasAttribute("data-fork") ? t.parentElement : t).style.visibility = "hidden";
+        });
       }
 
       // fork: a vehicle's card (this copy's fork/hud.rs), drawn again just left of the game's, as the game draws it: its
@@ -110,8 +144,10 @@
         (L.rows || []).forEach(function (x, i) {
           const row = document.createElement("div");
           Object.assign(row.style, { display: "flex", alignItems: "center", justifyContent: "space-between", padding: pad * 0.6 + "px " + pad + "px",
-            borderTop: i ? "1px solid rgba(255, 255, 255, 0.35)" : "none", minHeight: rowH * 0.8 + "px" });
+            borderTop: i ? "1px solid rgba(255, 255, 255, 0.35)" : "none", minHeight: rowH * 0.8 + "px", gap: pad * 1.5 + "px" });
           const t = document.createElement("span");
+          // (the title whole, a long value wrapping beside it: never touching)
+          Object.assign(t.style, { flexShrink: "0" });
           t.textContent = x.ar || x.en;
           const v = document.createElement("span");
           Object.assign(v.style, { display: "flex", alignItems: "center", gap: pad * 0.6 + "px" });
