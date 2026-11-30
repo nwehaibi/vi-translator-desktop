@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use super::contain::{self, Part};
 use super::xbox_pages;
 use crate::frame::FrameData;
 use crate::ocr::{Crop, Ocr, Word};
@@ -513,7 +514,12 @@ pub fn read_frame(f: &FrameData, ocr: &Ocr) -> (Vec<Box4>, Vec<Prompt>, Option<C
 /// from `known` (the memory, the session's translations, the layout's words), the others asked of the translator with
 /// `ask`. `phone`: the phone is up (its buttons are the phone's).
 pub fn step(f: &FrameData, ocr: &Ocr, known: &dyn Fn(&str) -> Option<String>, ask: &mut dyn FnMut(&str), phone: bool) {
-    let mut s = STATE.lock().unwrap();
+    // (held apart from the reading: a fault here turns the prompts and the card off, not the translation — contain.rs)
+    contain::run(Part::Hud, || (), || pass(f, ocr, known, ask, phone))
+}
+
+fn pass(f: &FrameData, ocr: &Ocr, known: &dyn Fn(&str) -> Option<String>, ask: &mut dyn FnMut(&str), phone: bool) {
+    let mut s = STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if !scanning() || phone {
         *s = State::default();
         return;
@@ -591,7 +597,11 @@ pub fn step(f: &FrameData, ocr: &Ocr, known: &dyn Fn(&str) -> Option<String>, as
 
 /// The overlays for a TV's state (`state["fork_hud"]`: layouts the TV page draws as a page's, beside the subtitles).
 pub fn into_state(state: &mut Value) {
-    let s = STATE.lock().unwrap();
+    contain::run(Part::Hud, || (), || overlays_into(state))
+}
+
+fn overlays_into(state: &mut Value) {
+    let s = STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     // (a game's page up: its own buttons are drawn by the original, translated — and the reader's pass ends before
     // this one's while it's up, so these would be the prompts from before it)
     if state.get("screen").is_some_and(|v| !v.is_null()) || s.stepped.is_none_or(|t| t.elapsed() > STALE) {
@@ -741,8 +751,12 @@ mod tests {
         xbox_pages::test_active(None);
     }
 
+    /// (the tests that turn the switches on and hold the prompts' state, one at a time: the app's, shared)
+    static SWITCHES: Mutex<()> = Mutex::new(());
+
     #[test]
     fn fork_each_overlay_under_its_own_switch() {
+        let _one = SWITCHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         xbox_pages::test_active(Some(true));
         {
             let mut s = STATE.lock().unwrap();
@@ -774,6 +788,35 @@ mod tests {
         assert!(ids(true, true).is_empty());
         set_prompts(false);
         set_vehicle(false);
+        *STATE.lock().unwrap() = State::default();
+        xbox_pages::test_active(None);
+    }
+
+    /// A reading that fails (a fault in it, as a fault in this copy's own work on what it read).
+    struct Faulty;
+    impl crate::ocr::TextEngine for Faulty {
+        fn read(&self, _: &[u8], _: u32, _: u32) -> anyhow::Result<Vec<crate::ocr::RawWord>> {
+            panic!("a fault in the prompts' reading")
+        }
+    }
+
+    #[test]
+    fn fork_a_fault_in_the_prompts_pass_leaves_the_reading_and_the_tv() {
+        let _one = SWITCHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        xbox_pages::test_active(Some(true));
+        set_prompts(true);
+        let (f, _) = frame(&[("LOREM", 1000)]);
+        assert!(!buttons(&f).is_empty(), "a prompt there, read on the pass");
+        // the pass: its fault held in it (the reader's pass goes on), the prompts and the card off for the session
+        step(&f, &Ocr::with_engine(Box::new(Faulty)), &|_| None, &mut |_| {}, false);
+        assert!(contain::down(Part::Hud));
+        // the TV's requests after it: the original's state, none of this copy's, and no fault on the state the pass
+        // held when it failed
+        let mut st = json!({ "lines": [] });
+        into_state(&mut st);
+        assert_eq!(st, json!({ "lines": [] }));
+        set_prompts(false);
+        STATE.clear_poison();
         *STATE.lock().unwrap() = State::default();
         xbox_pages::test_active(None);
     }

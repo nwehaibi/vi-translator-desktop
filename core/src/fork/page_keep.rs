@@ -23,6 +23,7 @@ use serde_json::json;
 use crate::frame::FrameData;
 use crate::screens::{self, Rect, ScreenLayout};
 
+use super::contain::{self, Part};
 use super::{linelog, xbox_pages};
 
 /// The title's picture when it was read: the page, its English, where it was, and its picture. A script
@@ -60,10 +61,13 @@ pub fn stabilize(frame: &FrameData, old: Option<&ScreenLayout>, new: Option<&mut
     if !xbox_pages::fixes() {
         return;
     }
-    let kept = read_again(&mut TITLE.lock().unwrap(), frame, old, new);
-    if linelog::on() && kept != Kept::default() {
-        linelog::emit("page_kept", json!({ "page": new.id, "title": kept.title, "labels": kept.labels, "buttons": kept.buttons }));
-    }
+    // (held apart from the reading: a fault here turns this off, not the translation — contain.rs)
+    contain::run(Part::Pages, || (), || {
+        let kept = read_again(&mut TITLE.lock().unwrap_or_else(std::sync::PoisonError::into_inner), frame, old, new);
+        if linelog::on() && kept != Kept::default() {
+            linelog::emit("page_kept", json!({ "page": new.id, "title": kept.title, "labels": kept.labels, "buttons": kept.buttons }));
+        }
+    })
 }
 
 /// One read of a page (`new`, off `frame`), the page up before it `old`: what it keeps of it, and its

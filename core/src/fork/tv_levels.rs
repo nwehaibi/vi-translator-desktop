@@ -96,8 +96,11 @@ pub fn apply(state: &mut Value) {
     if !xbox_pages::fixes() {
         return;
     }
-    let constants = CONSTANTS.read().unwrap().clone().unwrap_or_default();
-    apply_with(state, &constants);
+    // (held apart from the TV's request: a fault here turns this off, not the TV — contain.rs)
+    super::contain::run(super::contain::Part::TvLevels, || (), || {
+        let constants = CONSTANTS.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone().unwrap_or_default();
+        apply_with(state, &constants);
+    })
 }
 
 fn apply_with(state: &mut Value, constants: &HashSet<String>) {

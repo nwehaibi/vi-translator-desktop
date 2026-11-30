@@ -24,10 +24,13 @@
 //! - `phone_fix`: the phone on Xbox (found in a scene's colour cast, a steady size, its colours as the TV shows the
 //!   game, a message kept while it's on the screen);
 //! - `hud`: this copy's own overlays on Xbox beside the subtitles (the game's interaction prompts at the bottom right);
+//! - `contain`: this copy's parts on the reading's path held apart from it (a fault in one turns that part off for the
+//!   session, logged; the original's reading goes on);
 //! - `evidence`: evidence for the field tests (the state each TV is sent, a page's checks, the phone's pieces
 //!   as read, in the measurement log; a moment marked, its frames and states saved by the app).
 
 pub mod advise;
+pub mod contain;
 pub mod cpu;
 pub mod evidence;
 pub mod hud;

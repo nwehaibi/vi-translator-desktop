@@ -48,6 +48,12 @@ jobs:
       - name: The core's tests
         run: cargo test --manifest-path core/Cargo.toml
 
+      # (this copy's work on each frame and each TV request on odd pictures — down to 1 × 1, noise, buttons and a phone
+      # against the edges, words a few pixels past their crop — with no fault: a fault there ended the reading's
+      # thread, the translation stopped until the app was restarted. A debug build: its arithmetic checked too)
+      - name: This copy's work on odd pictures, with no fault
+        run: cargo run -q --manifest-path core/Cargo.toml --example fork_fuzz -- 2
+
       # (the tool builds from the same file in both: it uses only what the original's core has. The original's
       # core: vi-translator-client-core at the commit this copy's core/ is (.fork/base-core), checked out
       # beside, in a target folder of its own: two checkouts of one package in one folder can take each

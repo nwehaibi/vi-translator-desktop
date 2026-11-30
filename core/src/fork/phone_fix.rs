@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::contain::{self, Part};
 use super::xbox_pages;
 use crate::phone::Piece;
 
@@ -131,6 +132,11 @@ pub fn tinted_in<T>(rgba: &[u8], fw: u32, fh: u32, find: impl FnOnce() -> Option
     if !xbox_pages::fixes() {
         return None;
     }
+    // (held apart from the reading: a fault here turns this copy's phone parts off, not the translation — contain.rs)
+    contain::run(Part::Phone, || None, || search_in_cast(rgba, fw, fh, find))
+}
+
+fn search_in_cast<T>(rgba: &[u8], fw: u32, fh: u32, find: impl FnOnce() -> Option<T>) -> Option<T> {
     let Some(c) = cast_phone(rgba, fw, fh) else {
         TINT_LAST.with(|l| l.set(None));
         return None;
@@ -155,10 +161,17 @@ pub fn tinted<T>(find: impl FnOnce() -> Option<T>) -> Option<T> {
     if !xbox_pages::fixes() {
         return None;
     }
+    // (the cast's flag off again after the search whatever happens in it: a fault in it left the original's own
+    // searches under a cast from then on)
+    struct Off;
+    impl Drop for Off {
+        fn drop(&mut self) {
+            TINT.with(|t| t.set(false));
+        }
+    }
     TINT.with(|t| t.set(true));
-    let r = find();
-    TINT.with(|t| t.set(false));
-    r
+    let _off = Off;
+    find()
 }
 
 // ------------------------------------------------------------------------------------- shapes read as words
@@ -234,6 +247,10 @@ pub fn emoji_words(pieces: &mut [Piece], words: &[crate::ocr::Word], sx: u32, sy
     if !xbox_pages::fixes() {
         return;
     }
+    contain::run(Part::Phone, || (), || emojis_out(pieces, words, sx, sy))
+}
+
+fn emojis_out(pieces: &mut [Piece], words: &[crate::ocr::Word], sx: u32, sy: u32) {
     for p in pieces.iter_mut().filter(|p| !p.emoji.is_empty()) {
         for w in words {
             let chars = w.text.chars().filter(|c| c.is_alphanumeric()).count();
@@ -308,6 +325,10 @@ pub fn screen_words(words: &mut Vec<crate::ocr::Word>, rgba: &[u8], fw: u32, fh:
     if !xbox_pages::fixes() || words.is_empty() {
         return;
     }
+    contain::run(Part::Phone, || (), || words_on_screen(words, rgba, fw, fh, screen))
+}
+
+fn words_on_screen(words: &mut Vec<crate::ocr::Word>, rgba: &[u8], fw: u32, fh: u32, screen: Box4) {
     // (a screen with its own corners only — a phone's shape: a light sign or a doorway taken for a screen has none,
     // and its words are left as the original reads them. On one such, in the user's pictures, the words left once
     // its stretched letters went made a title: a chat, the original's own check for a phone, where there was none)
@@ -449,8 +470,10 @@ thread_local! {
 /// search not made twice on one frame (2 to 8 ms, measured).
 pub fn seed_corners(rgba: &[u8], fw: u32, fh: u32, screen: Box4, q: Option<[(f64, f64); 4]>) {
     if xbox_pages::fixes() {
-        let key = corners_key(rgba, fw, fh, screen);
-        CORNERS.with(|c| *c.borrow_mut() = Some((key, q)));
+        contain::run(Part::Phone, || (), || {
+            let key = corners_key(rgba, fw, fh, screen);
+            CORNERS.with(|c| *c.borrow_mut() = Some((key, q)));
+        })
     }
 }
 
@@ -489,6 +512,10 @@ pub fn screen_left(rgba: &[u8], fw: u32, fh: u32, screen: Box4, y: u32) -> Optio
     if !xbox_pages::fixes() {
         return None;
     }
+    contain::run(Part::Phone, || None, || left_side(rgba, fw, fh, screen, y))
+}
+
+fn left_side(rgba: &[u8], fw: u32, fh: u32, screen: Box4, y: u32) -> Option<u32> {
     let q = corners(rgba, fw, fh, screen)?;
     let (a, b) = (q[3], q[0]);
     let t = if (a.1 - b.1).abs() < 1.0 { 0.0 } else { (y as f64 - a.1) / (b.1 - a.1) };
@@ -509,6 +536,10 @@ pub fn text_colours(pieces: &mut [Piece], rgba: &[u8], fw: u32, fh: u32) {
     if !xbox_pages::fixes() {
         return;
     }
+    contain::run(Part::Phone, || (), || colours_from_ink(pieces, rgba, fw, fh))
+}
+
+fn colours_from_ink(pieces: &mut [Piece], rgba: &[u8], fw: u32, fh: u32) {
     let sat = |p: [u8; 3]| (*p.iter().max().unwrap_or(&0) as i32) - (*p.iter().min().unwrap_or(&0) as i32);
     let dist = |a: [u8; 3], b: [u8; 3]| (0..3).map(|c| (a[c] as i32 - b[c] as i32).abs()).max().unwrap_or(0);
     for p in pieces.iter_mut().filter(|p| !p.title) {
@@ -608,7 +639,7 @@ pub fn steady_box(found: Box4, now: Instant) -> Box4 {
     if !xbox_pages::fixes() {
         return found;
     }
-    STEADY.lock().unwrap().take(found, now)
+    contain::run(Part::Phone, || found, || STEADY.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take(found, now))
 }
 
 // ------------------------------------------------------------------------------------- its colours on the TV
@@ -631,6 +662,10 @@ pub fn tv_colours(state: &mut Value) {
     if !xbox_pages::fixes() {
         return;
     }
+    contain::run(Part::Phone, || (), || phone_on_the_tv(state))
+}
+
+fn phone_on_the_tv(state: &mut Value) {
     let fix = |v: &mut Value, keys: &[&str]| {
         for k in keys {
             if let Some(c) = v.get(*k).and_then(Value::as_str).and_then(console_hex) {
@@ -720,15 +755,16 @@ impl Kept {
 /// The phone's pieces for this read, with the messages still on the screen kept (see `Kept`): as they are unless the
 /// fixes are on.
 pub fn keep_pieces(rgba: &[u8], w: u32, h: u32, screen: Box4, pieces: Vec<Piece>) -> Vec<Piece> {
-    if !xbox_pages::fixes() {
+    if !xbox_pages::fixes() || contain::down(Part::Phone) {
         return pieces;
     }
-    KEPT.lock().unwrap().keep(rgba, w, h, screen, pieces)
+    // (a fault: this read's pieces lost — the next reads the original's)
+    contain::run(Part::Phone, Vec::new, || KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keep(rgba, w, h, screen, pieces))
 }
 
 /// The phone gone: nothing kept for the next one.
 pub fn gone() {
-    let mut k = KEPT.lock().unwrap();
+    let mut k = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     k.shown.clear();
     k.screen = None;
 }
@@ -896,6 +932,25 @@ mod tests {
             px.copy_from_slice(&if inside { [210, 178, 143, 255] } else { [60, 50, 45, 255] });
         }
         rgba
+    }
+
+    #[test]
+    fn fork_a_fault_in_this_copys_phone_parts_leaves_the_originals_reading() {
+        xbox_pages::test_active(Some(true));
+        tint_afresh();
+        let phone = warm_frame(Some((400, 100, 160, 260)));
+        // a fault in the search under a cast (the original's search, with this copy's cast allowed): no phone, the fault
+        // held in it, and the cast's flag off again (the original's own searches as they were)
+        assert_eq!(tinted_in(&phone, 960, 540, || -> Option<i32> { panic!("a fault in the search") }), None);
+        assert_eq!(light_spread(227), 30);
+        // this copy's phone parts off from then on: the original's way for each
+        assert!(contain::down(Part::Phone));
+        tint_afresh();
+        assert_eq!(tinted_in(&phone, 960, 540, || Some(1)), None);
+        let b = (400, 100, 160, 260);
+        assert_eq!(steady_box(b, Instant::now()), b);
+        assert_eq!(screen_left(&phone, 960, 540, b, 200), None);
+        xbox_pages::test_active(None);
     }
 
     #[test]
