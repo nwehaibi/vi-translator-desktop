@@ -96,7 +96,8 @@ pub struct Card {
 
 /// A vehicle's card from the words read over the BACK button (frame pixels; `back`: the button): its name, the lines
 /// over its rows, and each row a title at its left and a value at its right — two groups of capitals with a wide gap
-/// between them, as the game draws "ACCESS ............ KEY CLONER". At least two rows, or none.
+/// between them, as the game draws "ACCESS ............ KEY CLONER". At least two rows, their titles on one left edge
+/// and their values against one right edge, under a name of three lines at most; or none.
 pub fn card(words: &[Word], back: Box4) -> Option<(String, Vec<(String, String, Box4)>, Box4)> {
     let caps = |t: &str| t.chars().any(char::is_alphabetic) && !t.chars().any(char::is_lowercase);
     let mut ws: Vec<&Word> = words.iter().filter(|w| caps(&w.text) && w.rect.1 + w.rect.3 <= back.1).collect();
@@ -111,8 +112,13 @@ pub fn card(words: &[Word], back: Box4) -> Option<(String, Vec<(String, String, 
             _ => lines.push(vec![w]),
         }
     }
-    let text = |ws: &[&Word]| ws.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
+    // (each word as a prompt's: the marks the reading adds at its ends left out, "KEY, CLONER", "ACCESS:")
+    let text = |ws: &[&Word]| {
+        ws.iter().map(|w| w.text.trim_matches(|c: char| !c.is_alphanumeric() && c != '&' && c != '\'')).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ")
+    };
     let mut rows = Vec::new();
+    // (each row's title's left and its value's right: the card's own edges)
+    let mut edges: Vec<(u32, u32, u32)> = Vec::new();
     let mut name: Vec<String> = Vec::new();
     let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
     for mut l in lines {
@@ -128,13 +134,22 @@ pub fn card(words: &[Word], back: Box4) -> Option<(String, Vec<(String, String, 
                 let (a, b) = l.split_at(i + 1);
                 let r = b.last().map(|w| w.rect).unwrap_or_default();
                 rows.push((text(a), text(b), (b[0].rect.0, r.1, r.0 + r.2 - b[0].rect.0, r.3)));
+                edges.push((a[0].rect.0, r.0 + r.2, h));
             }
             // (a line with no gap before the rows: the vehicle's name, one or two lines)
             _ if rows.is_empty() => name.push(text(&l)),
             _ => {}
         }
     }
-    (rows.len() >= 2).then(|| (name.join(" "), rows, (x0, y0, x1 - x0, y1 - y0)))
+    // (a card's rows line up: their titles on its left edge, their values against its right — a page's text over a
+    // BACK, read as rows, doesn't (the photo studio's, in the user's pictures); and its name is a line or two, not a
+    // page's paragraph)
+    let lined = |k: fn(&(u32, u32, u32)) -> u32| {
+        let (lo, hi) = (edges.iter().map(k).min().unwrap_or(0), edges.iter().map(k).max().unwrap_or(0));
+        let h = edges.iter().map(|e| e.2).max().unwrap_or(1);
+        hi - lo <= h.max(6)
+    };
+    (rows.len() >= 2 && name.len() <= 3 && lined(|e| e.0) && lined(|e| e.1)).then(|| (name.join(" "), rows, (x0, y0, x1 - x0, y1 - y0)))
 }
 
 
@@ -539,7 +554,7 @@ mod tests {
         let w = |t: &str, x: u32, y: u32, ww: u32| Word { text: t.into(), rect: (x, y, ww, 18), line: 0 };
         let words = vec![
             w("GALLIVANTER", 1330, 760, 120), w("BALLER", 1330, 786, 70),
-            w("ACCESS", 1330, 835, 70), w("KEY", 1700, 835, 40), w("CLONER", 1745, 835, 75),
+            w("ACCESS:", 1330, 835, 70), w("KEY,", 1700, 835, 40), w("CLONER", 1745, 835, 75),
             w("SECURITY", 1330, 880, 90), w("ALARMED", 1735, 880, 85),
             w("TRACKER", 1330, 925, 85), w("STANDARD", 1725, 925, 95),
             w("a", 1400, 700, 10),
@@ -550,6 +565,13 @@ mod tests {
         assert!(rect.0 == 1330 && rect.0 + rect.2 >= 1820);
         // a single row (a line of text with a gap, over a BACK): no card
         assert!(card(&words[2..5], (1853, 1024, 27, 27)).is_none());
+        // a page's text over a BACK, read as rows: its "titles" and "values" on no edge of a card's
+        let page = vec![
+            w("LOREM", 1330, 835, 70), w("IPSUM", 1600, 835, 70),
+            w("DOLOR", 1410, 880, 70), w("SIT", 1745, 880, 40),
+            w("AMET", 1350, 925, 70), w("ELIT", 1660, 925, 50),
+        ];
+        assert!(card(&page, (1853, 1024, 27, 27)).is_none());
     }
 
     #[test]
