@@ -44,6 +44,8 @@ jobs:
         shell: bash
     env:
       TARGET: x86_64-pc-windows-msvc
+      # (the app shows its version, as the original's release build does since 1.6.5 — without it, "dev")
+      VIT_RELEASE: "1"
     steps:
       # (with chiaki-ng and Mbed TLS, as the original's release: the PS5's remote play is built from
       # their sources; all the history: the original version it's based on)

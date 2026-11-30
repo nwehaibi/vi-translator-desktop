@@ -31,6 +31,14 @@ jobs:
       - name: The original's files unchanged
         run: bash .fork/guard.sh
 
+      # (the TV page for old browsers, core/web/legacy/: the original's own tool's output from this copy's
+      # web/tv.html and web/common.js, with their marked hooks — made again here, the same byte for byte)
+      - name: The TV page for old browsers made from this copy's page
+        run: |
+          set -euo pipefail
+          (cd core/tools/legacy-tv-page && npm ci --no-audit --no-fund --silent && npm run -s build)
+          git diff --exit-code --stat -- core/web/legacy
+
       - name: Rust
         run: |
           rustup toolchain install stable --profile minimal

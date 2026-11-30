@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 2cf19ac6f5e611e95bef4fb8fe8f8c6b3e6d63228273a4a1ba2d2101d57cc55a): don't edit by hand -->
+<!-- Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 977709d5f498f49fbb6ffe1013e9856593743dcb6b3f987a5ec9f8981372ad99): don't edit by hand -->
 <html lang="ar">
   <head>
     <meta charset="utf-8" />
@@ -133,7 +133,7 @@ function poll() {
 }
 function _poll() {
   _poll = _asyncToGenerator(_regenerator().m(function _callee() {
-    var wait, r, next, restarted, _t;
+    var wait, r, arrived, next, restarted, drawn, _t;
     return _regenerator().w(function (_context) {
       while (1) switch (_context.p = _context.n) {
         case 0:
@@ -145,6 +145,7 @@ function _poll() {
           }), 6000);
         case 2:
           r = _context.v;
+          arrived = performance.now();
           alive();
           if (!(r.status === 200)) {
             _context.n = 4;
@@ -160,6 +161,17 @@ function _poll() {
           state = next;
           AS.setLang(state.lang);
           draw();
+          if (r.headers.get("X-Ack") === "1") {
+            drawn = version;
+            requestAnimationFrame(function () {
+              return requestAnimationFrame(function () {
+                var ms = Math.round(performance.now() - arrived);
+                fetch("tv/drawn?t=".concat(encodeURIComponent(key), "&h=").concat(encodeURIComponent(drawn), "&draw=").concat(ms), {
+                  cache: "no-store"
+                }).catch(function () {});
+              });
+            });
+          }
           if (restarted) location.reload();
           _context.n = 5;
           break;

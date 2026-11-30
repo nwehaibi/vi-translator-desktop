@@ -45,9 +45,17 @@ files="$(git diff --name-only --diff-filter=U | tr '\n' ' ')"
 if [ -n "$core_up" ] && [ "$core_up" != "$core_was" ]; then
   core_fetch "$core_was"
   core_fetch "$core_up"
-  if ! git diff --binary "$core_was" "$core_up" | git apply --3way --index --directory=core > /dev/null 2>&1; then
+  # (its TV page for old browsers, web/legacy/, aside: the original's tool makes it from web/tv.html and
+  # web/common.js, and this copy's is made from its own, with their hooks — made again below)
+  if ! git diff --binary "$core_was" "$core_up" -- . ':(exclude)web/legacy' | git apply --3way --index --directory=core > /dev/null 2>&1; then
     files="$(git diff --name-only --diff-filter=U | tr '\n' ' ')"
     conflict "${files:-core/}"
+  fi
+  if [ -f core/tools/legacy-tv-page/build.mjs ] && ! git diff --quiet "$core_was" "$core_up" -- web/legacy web/tv.html web/common.js tools/legacy-tv-page; then
+    if ! (cd core/tools/legacy-tv-page && npm ci --no-audit --no-fund --silent && npm run -s build) > /dev/null 2>&1; then
+      conflict "core/web/legacy/"
+    fi
+    git add core/web/legacy
   fi
   printf '%s\n' "$core_up" > .fork/base-core
   git add .fork/base-core

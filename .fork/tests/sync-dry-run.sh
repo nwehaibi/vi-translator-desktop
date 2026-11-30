@@ -13,6 +13,9 @@
 # - conflict-app (in the app: the line a hook of this copy's is on changed): reported, nothing pushed;
 # - workflows (a workflow file of the original's changed), without SYNC_TOKEN: reported, nothing pushed;
 # - settings (in the core: a timing default changed): merged, and flagged for the calibrated timing;
+# - tvpage (in the core: its TV page changed, and its page for old browsers made again by its own tool):
+#   merged, this copy's page for old browsers made again from its own page (with its hooks), the guard
+#   passing;
 # and every merge keeps .fork/base-version (the release version the build sets) a version.
 # Run from anywhere in the repository: bash .fork/tests/sync-dry-run.sh
 set -euo pipefail
@@ -91,6 +94,15 @@ assert n == 1, "the desktop default timing"
 open(p, "w").write(s)
 PY'
 original settings 'core_to settings'
+core_update tvpage 'python3 - <<PY
+p = "web/tv.html"
+s = open(p).read()
+a = "</body>"
+assert s.count(a) == 1, "the TV page'"'"'s end"
+open(p, "w").write(s.replace(a, "<!-- a line the original added -->\n" + a))
+PY
+(cd tools/legacy-tv-page && npm ci --no-audit --no-fund --silent && npm run -s build > /dev/null)'
+original tvpage 'core_to tvpage'
 
 failures=0
 # $1 the update, $2 the status expected, $3 settings flagged (yes/no), $4 the core moved on to the core's
@@ -127,12 +139,15 @@ expect() {
     if [ "${4:-none}" != none ]; then
       # (the core's update in core/: every line it adds there, and this copy's hooks kept)
       local f l
-      for f in $(git -C "$work/core-$4" diff --name-only "$core" HEAD); do
+      # (the page for old browsers aside: this copy makes its own, below)
+      for f in $(git -C "$work/core-$4" diff --name-only "$core" HEAD -- . ':(exclude)web/legacy'); do
         git -C "$work/core-$4" diff "$core" HEAD -- "$f" | sed -n 's/^+\([^+].*\)$/\1/p' > "$work/added"
         git -C "$work/origin.git" show "refs/heads/sync/$1:core/$f" > "$work/merged" 2> /dev/null || { ok=0; continue; }
         while IFS= read -r l; do grep -qxF -- "$l" "$work/merged" || ok=0; done < "$work/added"
       done
       [ "$(git -C "$work/origin.git" show "refs/heads/sync/$1:core/src/engine.rs" | grep -c '// fork:')" = "$(grep -c '// fork:' "$repo/core/src/engine.rs")" ] || ok=0
+      # (the page for old browsers: made from this copy's TV page, its hooks in it)
+      [ "$(git -C "$work/origin.git" show "refs/heads/sync/$1:core/web/legacy/tv.html" | grep -c 'tv/drawn')" = "$(grep -c 'tv/drawn' "$repo/core/web/legacy/tv.html")" ] || ok=0
     fi
   else
     [ "$pushed" = no ] || ok=0
@@ -151,5 +166,6 @@ expect conflict conflict no
 expect conflict-app conflict no
 expect workflows workflows no
 expect settings merged yes settings
+expect tvpage merged no tvpage
 
 if [ "$failures" = 0 ]; then echo "sync dry run: all passed"; else echo "sync dry run: $failures failed"; exit 1; fi

@@ -54,6 +54,11 @@ if [ -z "$id_was" ] || [ "$id_was" != "$id_now" ]; then
   echo "::error file=src-tauri/src/main.rs::the app's identifier changed: '${id_now}' (the original: '${id_was}')"
   fail=1
 fi
+# (the TV page made for old browsers, web/legacy/: the original's own tool, tools/legacy-tv-page, makes it from
+# web/tv.html and web/common.js — this copy's, with their marked hooks — and each of its files names their
+# sha256: made from the current ones, it has no marks of its own. The CI makes it again and compares)
+legacy_hash="$({ tr -d '\r' < core/web/tv.html; printf '\n--\n'; tr -d '\r' < core/web/common.js; } | sha256sum | cut -d ' ' -f 1)"
+legacy=0
 # the original's core files: each there, the same or changed only in places marked as this copy's
 changed=0
 while IFS= read -r f; do
@@ -63,6 +68,17 @@ while IFS= read -r f; do
     continue
   fi
   same "$f" && continue
+  case "$f" in
+    web/legacy/*)
+      if grep -q "sha256 ${legacy_hash}" "core/$f"; then
+        legacy=$((legacy + 1))
+      else
+        echo "::error file=core/${f}::core/${f} was not made from this copy's web/tv.html and web/common.js (cd core/tools/legacy-tv-page && npm ci && npm run build)"
+        fail=1
+      fi
+      continue
+      ;;
+  esac
   changed=$((changed + 1))
   # (every changed place — a hunk — says it's this copy's)
   bad="$(git diff -U0 "${core}:$f" "$(git hash-object -w "core/$f")" | unmarked || true)"
@@ -96,6 +112,6 @@ while IFS= read -r f; do
   fi
 done < <(git diff --name-only --diff-filter=MT "$base" -- . ':!core' ':!Cargo.lock')
 if [ "$fail" = 0 ]; then
-  echo "guard: memory.rs, sync.rs, sign.rs, the key's uses and the identifier are the original's (${base}, core ${core}); this copy's marked hooks in ${changed} of the core's files and ${app} of the app's"
+  echo "guard: memory.rs, sync.rs, sign.rs, the key's uses and the identifier are the original's (${base}, core ${core}); this copy's marked hooks in ${changed} of the core's files and ${app} of the app's$([ "$legacy" -gt 0 ] && echo "; the TV page for old browsers made again from them (${legacy} files)")"
 fi
 exit "$fail"
