@@ -84,7 +84,7 @@ fn update() {
 /// A light level of the game's picture as an Xbox's stream shows it: its levels dimmer (~0.86 × the game's, less
 /// 12: the same menu measured in the console's own picture and in the stream, white 252 → 205, dark grey 90 → 59),
 /// a few below that for a margin.
-fn on_the_stream(level: u8) -> u8 {
+pub fn on_the_stream(level: u8) -> u8 {
     ((level as f64 * 0.86 - 12.0).floor() as i32 - 3).clamp(0, 255) as u8
 }
 

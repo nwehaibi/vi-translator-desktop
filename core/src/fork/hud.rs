@@ -10,7 +10,8 @@
 //! phone's own buttons there are the phone's (its translation draws them). The text is read only when the buttons'
 //! places change (the scene behind them moves all the time; the buttons don't), and translated like a page's words
 //! (the translation memory, the session's translations, else the translator: shown once it comes).
-//! While its switch (fork-settings.json: `xbox_prompts`) and this copy's Xbox fixes are on.
+//! While its switch (fork-settings.json: `xbox_prompts`) and the Xbox layer are on (not turned off with the fixes'
+//! own switch for comparing: a feature of its own).
 //!
 //! And a vehicle's card (its own switch, `xbox_vehicle`): the box over the BACK prompt when a vehicle is looked at —
 //! its name (kept as the game writes it), rows of a title and a value ("ACCESS — KEY CLONER") each value with its
@@ -36,7 +37,7 @@ pub fn set_vehicle(on: bool) {
 }
 
 fn vehicle_on() -> bool {
-    VEHICLE_ON.load(Ordering::Relaxed) && xbox_pages::fixes()
+    VEHICLE_ON.load(Ordering::Relaxed) && xbox_pages::active()
 }
 
 /// The switch (fork-settings.json: `xbox_prompts`).
@@ -44,8 +45,10 @@ pub fn set_prompts(on: bool) {
     PROMPTS_ON.store(on, Ordering::Relaxed);
 }
 
+/// (with the Xbox layer on, whether this copy's fixes are or not: the fixes' own switch, `xbox_fixes_off`, is for
+/// comparing the fixes with the layer's own way; these are features of their own, each under its own switch)
 fn prompts_on() -> bool {
-    PROMPTS_ON.load(Ordering::Relaxed) && xbox_pages::fixes()
+    PROMPTS_ON.load(Ordering::Relaxed) && xbox_pages::active()
 }
 
 /// The prompts looked for: for themselves, or for the vehicle's card over their BACK button. Each drawn, and its words
@@ -172,7 +175,8 @@ fn lum(f: &FrameData, x: u32, y: u32) -> u8 {
 /// button's: "TOURISTS" and "LOCAL" with LT, and the PlayStation's ◯ in older ones.)
 pub fn buttons(f: &FrameData) -> Vec<Box4> {
     let (zx, zy, zw, zh) = zone(f.w, f.h);
-    let thr = xbox_pages::icon_light(200);
+    // (the stream's levels: these are on an Xbox only)
+    let thr = xbox_pages::on_the_stream(200);
     // (a button is taller than the letters beside it: 27 px at 1080p, 41 with a hold's ring, the letters 18 — an outlined
     // letter's light part is about as square as a button's, but no taller than a letter)
     let (min_h, max_h) = ((f.h * 22 / 1000).max(8), f.h * 45 / 1000);
@@ -325,7 +329,7 @@ fn button_png(f: &FrameData, b: Box4) -> Option<String> {
     let (x0, y0) = (b.0.saturating_sub(pad), b.1.saturating_sub(pad));
     let (x1, y1) = ((b.0 + b.2 + pad).min(f.w), (b.1 + b.3 + pad).min(f.h));
     let crop = Crop::from_frame(&f.rgba, f.w, f.h, x0 as f64 / f.w as f64, y0 as f64 / f.h as f64, (x1 - x0) as f64 / f.w as f64, (y1 - y0) as f64 / f.h as f64)?;
-    crate::ocr::icon_png(&crop, (b.0 - x0, b.1 - y0, b.2, b.3), xbox_pages::icon_light(200))
+    crate::ocr::icon_png(&crop, (b.0 - x0, b.1 - y0, b.2, b.3), xbox_pages::on_the_stream(200))
 }
 
 /// The layout the TV page draws (a page's buttons, each beside its word), from the prompts and their Arabic: the
