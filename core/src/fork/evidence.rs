@@ -6,7 +6,8 @@
 //! - in the measurement log (while it's on): the state each TV is sent, short (`tv_state`: each piece's
 //!   English and Arabic, its icons counted, its pictures left out); a followed page's checks (`page_check`:
 //!   what the original's own tests found changed on screen, and by how much); a page's layout as it goes up
-//!   (`page_layout`); the phone's pieces as read and as shown (`phone_state`: the English read next to the
+//!   (`page_layout`); which page each TV got (`tv_page`: the one for old browsers or the usual); the phone's pieces as
+//!   read and as shown (`phone_state`: the English read next to the
 //!   Arabic, where only the Arabic goes to the TV) and its screen's box, found and kept (`phone_box`);
 //! - a moment marked (the app's button, the home-network page's 🚩, or a check of the app's own): the app
 //!   saves the frames it read around it and the states the TVs were sent (src-tauri's fork_evidence.rs),
@@ -178,6 +179,18 @@ pub fn tv_summary(state: &Value) -> Value {
         "reason": strip(&state["reason"]),
         "phone": phone_summary(&state["phone"]),
     })
+}
+
+/// A TV's page asked for (`/tv`): which page it got — the one made for old browsers (Chromium 83 and older: LG webOS 3
+/// to 6, since 1.6.5) or the usual — and its browser's Chromium version, so a problem on one page can be told from the
+/// other. The TV by its tag, never its key; nothing else of the user agent.
+pub fn tv_page(token: &str, user_agent: &str, legacy: bool) {
+    if !linelog::on() {
+        return;
+    }
+    let chromium = user_agent.split("Chrome/").nth(1).and_then(|v| v.split('.').next()).and_then(|v| v.parse::<u32>().ok());
+    let webos = user_agent.contains("Web0S") || user_agent.contains("webOS");
+    linelog::emit("tv_page", json!({ "tv": super::tv_timing::tv_tag(token), "legacy": legacy, "chromium": chromium, "webos": webos }));
 }
 
 /// The last state logged (its text): one `tv_state` per change.

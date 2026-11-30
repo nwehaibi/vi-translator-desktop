@@ -104,6 +104,7 @@ pub fn route(req: &Request, s: TcpStream, cfg: &Mutex<Config>, live: &Live, serv
         "/tv" | "/tv.json" | "/tv/forget" | "/tv/drawn" if !live.tvs.allowed(param(query, "t")) => respond(s, "403 Forbidden", "text/plain", b"not connected"),
         "/tv" => {
             live.tvs.touch(param(query, "t"));
+            crate::fork::evidence::tv_page(param(query, "t"), &req.user_agent, old_browser(&req.user_agent)); // fork: measurement log (which page the TV got)
             serve(s, if old_browser(&req.user_agent) { "legacy/tv.html" } else { "tv.html" })
         }
         // (the old browsers' page's scripts: the same code as common.js, nothing private)
