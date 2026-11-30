@@ -1275,6 +1275,7 @@ impl Reader {
                                 .then(|| menu_states.iter().find(|(t, sig, _)| *t == tab && !screens::content_changed_in(&frame, &content_rect, sig)))
                                 .flatten()
                                 .filter(|(_, sig, _)| *sig != old.content_sig);
+                            crate::fork::evidence::page_check(&frame, old, &buttons_rect, gone, changed, due, settling, known.is_some()); // fork: measurement log (fork/evidence.rs)
                             if !pause_present(&frame) {
                                 hide_screen(&*ctx.sink, &ctx.live, &latest, &mut screen);
                             } else if let Some((_, sig, menu)) = known {
@@ -1342,6 +1343,9 @@ impl Reader {
                         ended_check = now_id;
                     }
                 }
+                // fork: on Xbox, a followed page's title, tabs and buttons kept from the read before while their picture is
+                // the same (the rule below for the page's lines, for them; fork/page_keep.rs)
+                crate::fork::page_keep::stabilize(&frame, screen.as_ref(), found.as_mut());
                 if let Some(layout) = found.as_mut().filter(|l| !l.menu.is_empty()) {
                     // The page's text boxes: the layout's words, then this session's translations, then the
                     // translation memory; anything else is sent to the translator and shows on a later read.
@@ -1550,6 +1554,7 @@ impl Reader {
                         if crate::fork::linelog::on() && screen.as_ref().is_none_or(|s| s.id != layout.id) {
                             crate::fork::linelog::emit("page", serde_json::json!({ "id": layout.id, "on": true }));
                         }
+                        crate::fork::evidence::page_layout(&layout); // fork: measurement log (the page as it goes up: fork/evidence.rs)
                         *ctx.live.screen.lock().unwrap() = serde_json::to_value(&layout).ok();
                         ctx.sink.emit("screen", serde_json::to_value(Some(&layout)).unwrap_or_default());
                         ctx.live.screen_active.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -1838,6 +1843,10 @@ impl Reader {
                         let v = serde_json::json!({ "screen": frac(scr), "screen_bg": format!("#{:02x}{:02x}{:02x}", sbg[0], sbg[1], sbg[2]), "pieces": out, "list": pieces.iter().any(|p| p.avatar.is_some() && !p.title), "buttons": btns, "turn": turn, "slant": slant, "screen_own": screen_own.map(frac), "quad": quad.map(|q| q.map(|(x, y)| [x / w, y / h])), "photos": photos, "stickers": stickers });
                         let mut up = ctx.live.phone.lock().unwrap();
                         if up.as_ref() != Some(&v) {
+                            // fork: measurement log: the pieces as read (their English) beside what's shown (fork/evidence.rs)
+                            if crate::fork::linelog::on() {
+                                crate::fork::evidence::phone_state(&v, pieces.iter().map(|p| crate::fork::evidence::phone_piece(&p.en, p.rect, p.title, p.avatar.is_some(), p.emoji.len())).collect());
+                            }
                             *up = Some(v.clone());
                             ctx.live.phone_active.store(true, std::sync::atomic::Ordering::Relaxed);
                             ctx.sink.emit("phone", v);
@@ -1861,6 +1870,7 @@ impl Reader {
                             }
                             memo.as_ref().and_then(|m| m.2.clone()).map(|b| crate::chat::Bubble { rect: r, ..b })
                         });
+                        let fork_bubble = bubble.as_ref().map(|b| crate::fork::evidence::phone_piece(&b.en, b.rect, false, false, b.emoji.len())); // fork: measurement log (fork/evidence.rs)
                         let chat_v = bubble.and_then(|b| {
                             let lang = c.target_lang.clone();
                             let hex = |c: [u8; 3]| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
@@ -1932,6 +1942,7 @@ impl Reader {
                                 *ctx.live.phone_seen.lock().unwrap() = Some(now);
                                 let v = serde_json::json!({ "chat": cv });
                                 if up.as_ref() != Some(&v) {
+                                    crate::fork::evidence::phone_state(&v, fork_bubble.into_iter().collect()); // fork: measurement log
                                     *up = Some(v.clone());
                                     ctx.live.phone_active.store(true, std::sync::atomic::Ordering::Relaxed);
                                     ctx.sink.emit("phone", v);

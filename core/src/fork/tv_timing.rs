@@ -42,11 +42,15 @@ pub fn for_tv<R>(token: &str, f: impl FnOnce() -> R) -> R {
 /// were sent to it.
 /// `off` (1.5.0): this TV is switched off in the app (or, for this device's own viewer, its overlays are):
 /// it was sent the state with the overlays off, and draws nothing of it.
-pub fn sent_now(version: &str, live: &crate::live::Live, off: bool) {
+/// `state`: what it was sent (logged short when what it shows changed: see `evidence::tv_sent`).
+pub fn sent_now(version: &str, live: &crate::live::Live, off: bool, state: &serde_json::Value) {
     if !linelog::on() {
         return;
     }
     let Some(token) = TV.with(|t| t.borrow().clone()) else { return };
+    if !off {
+        super::evidence::tv_sent(&tv_tag(&token), state);
+    }
     // the lines up: by area, each line's `at` (when its English appeared: the line's key in the log); none
     // on a TV switched off
     let shown: serde_json::Map<String, serde_json::Value> =

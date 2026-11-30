@@ -108,6 +108,7 @@ pub fn run(app: AppHandle, cfg: Arc<Mutex<Config>>, shared: Arc<Shared>, state: 
         match save_png_fast(&frame, &path) {
             Ok(()) => {
                 save_with_translation(&shared, &folder, &stem, n);
+                crate::fork_evidence::beside_saved_frame(&cfg, &shared, &folder, &stem, &frame); // fork: and what the TVs were sent then
                 state.count.store(n, Ordering::Relaxed);
                 let _ = app.emit("frame-saver", state.event(true));
             }

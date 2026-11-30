@@ -31,11 +31,15 @@ pub struct ForkSettings {
     /// The game's pages on Xbox (fork/xbox_pages.rs: the Xbox layer over the game's pages script, while the
     /// picture comes from an Xbox). Off: the script alone, as the original app loads it.
     pub xbox_pages: bool,
+    /// The evidence recorder (fork/evidence.rs, src-tauri's fork_evidence.rs): the frames the app read in the
+    /// last few seconds kept in memory, saved with what the TVs were sent when a moment is marked (the app's
+    /// button, the home-network page's 🚩). Off: nothing kept.
+    pub evidence: bool,
 }
 
 impl Default for ForkSettings {
     fn default() -> Self {
-        Self { line_log: false, line_log_mb: 16, install_upstream_updates: false, xbox_picture_1080: false, xbox_pages: false }
+        Self { line_log: false, line_log_mb: 16, install_upstream_updates: false, xbox_picture_1080: false, xbox_pages: false, evidence: false }
     }
 }
 

@@ -70,7 +70,9 @@ impl LivePage {
                     (c.snap_lan, c.lan_control.then(|| self.controls(&c)), c.ui_lang.clone())
                 };
                 // ("ui": the app's own interface language, which the page takes for its buttons and notices)
-                let body = serde_json::json!({ "run": crate::net::build_id(), "lang": shared.live_lang.lock().unwrap().clone(), "lines": lines, "live": live, "snap": snap, "control": control, "ui": ui, "perf": crate::perf::perf_status() });
+                #[allow(unused_mut)] // fork: (this copy adds its own: fork/evidence.rs)
+                let mut body = serde_json::json!({ "run": crate::net::build_id(), "lang": shared.live_lang.lock().unwrap().clone(), "lines": lines, "live": live, "snap": snap, "control": control, "ui": ui, "perf": crate::perf::perf_status() });
+                crate::fork::evidence::lan_status(&mut body); // fork: the page's 🚩 while the evidence recorder is on
                 respond(s, "200 OK", "application/json; charset=utf-8", body.to_string().as_bytes());
             }
             "/common.js" => serve(s, "common.js"),
@@ -132,6 +134,11 @@ impl LivePage {
                 );
                 self.sink.emit("config", serde_json::to_value(c.redacted()).unwrap_or_default());
                 respond(s, "200 OK", "application/json; charset=utf-8", self.controls(&c).to_string().as_bytes())
+            }
+            // fork: a moment marked for the evidence of a problem (the page's 🚩, a POST from its own address; fork/evidence.rs)
+            "/fork/mark" if req.method == "POST" && req.origin == format!("http://{}", req.host) => {
+                let (status, body) = crate::fork::evidence::mark_from_page();
+                respond(s, status, "application/json; charset=utf-8", body.as_bytes());
             }
             // a snapshot (the whole picture translated), asked for by this page (a POST from its own
             // address: another website can't make one), when the app allows it

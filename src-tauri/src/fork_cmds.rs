@@ -6,10 +6,12 @@ use vi_translator_core::fork::{linelog, settings};
 /// Why "Update now" does nothing in this copy (the window says it its own way: ui/fork.js).
 pub const NOTIFY_ONLY: &str = "This copy (Xbox) doesn't install updates of the original app: they come merged into its own builds.";
 
-/// Apply the fork's switches (at start and after a change): the measurement log on or off.
+/// Apply the fork's switches (at start and after a change): the measurement log on or off, the Xbox layer's switch,
+/// the evidence recorder's.
 pub fn apply(data_dir: &std::path::Path, s: &settings::ForkSettings) {
     linelog::configure_file(s.line_log.then(|| data_dir.join(linelog::DIR)), s.line_log_mb);
     vi_translator_core::fork::xbox_pages::set_switch(s.xbox_pages);
+    vi_translator_core::fork::evidence::set_on(s.evidence);
 }
 
 /// The process's TLS crypto provider, installed at the start of the program (rustls' own remedy, its

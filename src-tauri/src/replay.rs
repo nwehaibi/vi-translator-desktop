@@ -1136,10 +1136,14 @@ fn read_lines(ocr: &Ocr, cfg: &Config, area: &config::Area, frame: &[u8], w: u32
     let join = |words: &[ocr::Word]| ocr::fix_contractions(&words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" "));
     let letters = |t: &str| t.chars().any(|c| c.is_alphabetic());
     if cfg.fx(&area.id).stacks(&area.id) {
-        let grown = config::stack_grown(area);
-        let (crop, words, _) = engine::read_stacked(ocr, frame, w, h, area, &grown);
+        // (as the app reads them since 1.6.5: the profile's taller stacks, and a block a place up read too)
+        let grown = config::stack_grown(area, cfg.tall_stacks());
+        let (crop, all, _) = engine::read_stacked(ocr, frame, w, h, area, &grown);
         let Some(crop) = crop else { return Vec::new() };
-        let words = ocr::bottom_stack(&words, crop.h as f64);
+        let mut words = ocr::bottom_stack(&all, crop.h as f64);
+        if words.is_empty() {
+            words = ocr::lifted_stack(&all, crop.h as f64);
+        }
         let n = words.iter().map(|w| w.line + 1).max().unwrap_or(0);
         return (0..n)
             .map(|l| join(&words.iter().filter(|w| w.line == l).cloned().collect::<Vec<_>>()))

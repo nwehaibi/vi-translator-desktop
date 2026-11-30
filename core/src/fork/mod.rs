@@ -18,11 +18,17 @@
 //! - `presence`: text in an area from its pixels only (the log's unread-text finder: a line on screen the
 //!   OCR read nothing of, an OCR blink told from the text going);
 //! - `xbox_pages`: the game's pages on Xbox (its layer over the game's pages script, while the picture comes
-//!   from an Xbox and its switch is on).
+//!   from an Xbox and its switch is on);
+//! - `page_keep`: on Xbox, a followed page's title, tabs and buttons kept from one read to the next while
+//!   their picture is the same (the original's own rule for the page's lines);
+//! - `evidence`: evidence for the field tests (the state each TV is sent, a page's checks, the phone's pieces
+//!   as read, in the measurement log; a moment marked, its frames and states saved by the app).
 
 pub mod advise;
 pub mod cpu;
+pub mod evidence;
 pub mod linelog;
+pub mod page_keep;
 pub mod presence;
 pub mod timeline;
 pub mod settings;

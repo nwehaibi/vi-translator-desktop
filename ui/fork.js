@@ -10,7 +10,9 @@
 //   app's own window with Microsoft's player): its switch, the stream's own size and the picture the
 //   reading gets after the cut, told apart, and what was checked (src-tauri's fork_picture.rs);
 // - Game pages → "Game pages on Xbox (this copy)", above the game's own switches: the switch of this copy's
-//   Xbox layer over the game's pages script (core's fork/xbox_pages.rs), and whether the source is an Xbox.
+//   Xbox layer over the game's pages script (core's fork/xbox_pages.rs), and whether the source is an Xbox;
+// - "Measurement (this copy)" again: the evidence recorder for field tests (src-tauri's fork_evidence.rs) and the
+//   original's own frame saver (Debugging's "Save frames to disk", driven through its own controls).
 (() => {
   const WORDS = {
     ar: {
@@ -83,6 +85,20 @@
       "The finder didn't find the moving picture at the edges ({l}/{t}/{r}/{b} px): black edges, or a dark or still part of the scene there. Check again in a moving scene.":
         "لم يجد الكاشف الصورة المتحركة عند الحواف ({l}/{t}/{r}/{b} بكسل): قد تكون حواف سوداء، أو جزءًا مظلمًا أو ساكنًا من المشهد هناك. أعد التحقق في مشهد متحرك.",
       "The frames read haven't been checked with the finder yet at this cut.": "لم تُفحص إطارات القراءة بالكاشف بعد بهذا القص.",
+      "Evidence of a problem (for field tests)": "أدلة المشكلات (للاختبار الميداني)",
+      "Keeps the frames the app read in the last few seconds (in memory: about 3 a second) with what the TVs were sent. A moment marked — with the button below, or 🚩 on the home-network page on a phone — saves the 5 s before it and the 2 s after it in a folder of its own: each frame as the app read it, and each state the TVs were sent, to be lined up with the Xbox's own screenshots and photos of the TV by the time. Changes nothing the app reads or shows. Off by default.":
+        "يحتفظ في الذاكرة بالإطارات التي قرأها التطبيق في آخر ثوانٍ (نحو 3 في الثانية) مع ما أُرسل إلى التلفاز. وعند تسجيل لحظة — بالزر أدناه أو بزر 🚩 في صفحة الشبكة المنزلية على الهاتف — يحفظ الثواني الخمس قبلها والثانيتين بعدها في مجلد خاص: كل إطار كما قرأه التطبيق، وكل حالة أُرسلت إلى التلفاز، لتُطابَق بالوقت مع لقطات Xbox وصور التلفاز. لا يغيّر شيئًا مما يقرؤه التطبيق أو يعرضه. مطفأ افتراضيًا.",
+      "Mark a problem now": "سجّل مشكلة الآن",
+      "Open the evidence folder": "افتح مجلد الأدلة",
+      "Moment {n} marked: saving…": "سُجّلت اللحظة {n}: جارٍ الحفظ…",
+      "Moment {n} saved ({frames} frames): {folder}": "حُفظت اللحظة {n} ({frames} إطارًا): {folder}",
+      "Moment {n} could not be saved: {e}": "تعذّر حفظ اللحظة {n}: {e}",
+      "Not marked: {e}": "لم تُسجَّل: {e}",
+      "Save frames periodically (the original's tool)": "حفظ الإطارات دوريًا (أداة التطبيق الأصلي)",
+      "The original's frame saver: a full-size PNG of the frame read every so often, into a new folder in Pictures\\VI Translator\\debug-frames each time it's turned on, with what the areas and the page showed — and, in this copy, what the TVs were sent (<frame>_tv.json). A few MB a frame: for short tests only.":
+        "أداة حفظ الإطارات في التطبيق الأصلي: صورة PNG كاملة للإطار المقروء على فترات، في مجلد جديد داخل Pictures\\VI Translator\\debug-frames كلما فُعّلت، مع ما عرضته المناطق والصفحة — وفي هذه النسخة أيضًا ما أُرسل إلى التلفاز (<frame>_tv.json). بضعة ميغابايت للإطار: للاختبارات القصيرة فقط.",
+      "Every (s)": "كل (ثانية)",
+      "Open the frames folder": "افتح مجلد الإطارات",
     },
   };
 
@@ -148,6 +164,18 @@
         <div class="field"><label>${esc(t("Size of a log part (MB; a session goes on in a new part when one is full: nothing is deleted)"))}</label><div class="inline">
           <input type="number" id="fork-log-mb" min="16" max="64" step="1" value="${Number(s.line_log_mb) || 16}" style="width:6em" /></div></div>
         <button class="btn" id="fork-log-open">${esc(t("Open the log's folder"))}</button>
+        <label class="check" style="color:var(--text);font-weight:600;margin-top:14px"><input type="checkbox" id="fork-ev" ${s.evidence ? "checked" : ""}/> ${esc(t("Evidence of a problem (for field tests)"))}</label>
+        <div class="muted small" style="margin:-6px 0 0">${esc(t("Keeps the frames the app read in the last few seconds (in memory: about 3 a second) with what the TVs were sent. A moment marked — with the button below, or 🚩 on the home-network page on a phone — saves the 5 s before it and the 2 s after it in a folder of its own: each frame as the app read it, and each state the TVs were sent, to be lined up with the Xbox's own screenshots and photos of the TV by the time. Changes nothing the app reads or shows. Off by default."))}</div>
+        <div class="inline" style="gap:8px;flex-wrap:wrap">
+          <button class="btn" id="fork-ev-mark" ${s.evidence ? "" : "disabled"}>🚩 ${esc(t("Mark a problem now"))}</button>
+          <button class="btn" id="fork-ev-open">${esc(t("Open the evidence folder"))}</button>
+        </div>
+        <div class="muted small" id="fork-ev-status" style="margin:0"></div>
+        <label class="check" style="color:var(--text);font-weight:600;margin-top:14px"><input type="checkbox" id="fork-frames" ${document.getElementById("dbg-save")?.checked ? "checked" : ""}/> ${esc(t("Save frames periodically (the original's tool)"))}</label>
+        <div class="muted small" style="margin:-6px 0 0">${esc(t("The original's frame saver: a full-size PNG of the frame read every so often, into a new folder in Pictures\\VI Translator\\debug-frames each time it's turned on, with what the areas and the page showed — and, in this copy, what the TVs were sent (<frame>_tv.json). A few MB a frame: for short tests only."))}</div>
+        <div class="field"><label>${esc(t("Every (s)"))}</label><div class="inline">
+          <input type="number" id="fork-frames-s" min="0.1" max="5" step="0.1" value="${((Number(document.getElementById("dbg-int")?.value) || 1000) / 1000).toFixed(1)}" style="width:6em" /></div></div>
+        <button class="btn" id="fork-frames-open">${esc(t("Open the frames folder"))}</button>
       </div>`;
     const save = async (change) => {
       try {
@@ -163,7 +191,48 @@
     sec.querySelector("#fork-log").addEventListener("change", (e) => save({ line_log: e.target.checked }));
     sec.querySelector("#fork-log-mb").addEventListener("change", (e) => save({ line_log_mb: Math.min(Math.max(Math.round(Number(e.target.value) || 16), 16), 64) }));
     sec.querySelector("#fork-log-open").addEventListener("click", () => invoke("fork_open_log_folder").catch(() => {}));
+    // the evidence recorder (fork-settings.json: evidence)
+    sec.querySelector("#fork-ev").addEventListener("change", async (e) => {
+      await save({ evidence: e.target.checked });
+      const on = !!(settings && settings.evidence);
+      sec.querySelector("#fork-ev").checked = on;
+      sec.querySelector("#fork-ev-mark").disabled = !on;
+    });
+    sec.querySelector("#fork-ev-mark").addEventListener("click", async () => {
+      const st = sec.querySelector("#fork-ev-status");
+      try {
+        const n = await invoke("fork_evidence_mark");
+        st.textContent = t("Moment {n} marked: saving…", { n });
+      } catch (e) {
+        st.textContent = t("Not marked: {e}", { e });
+      }
+    });
+    sec.querySelector("#fork-ev-open").addEventListener("click", () => invoke("fork_open_evidence_folder").catch(() => {}));
+    // the original's frame saver, through its own controls (Debugging, hidden in release builds: its own saving)
+    sec.querySelector("#fork-frames").addEventListener("change", (e) => {
+      const cb = document.getElementById("dbg-save");
+      if (!cb) return;
+      cb.checked = e.target.checked;
+      cb.dispatchEvent(new Event("change"));
+    });
+    sec.querySelector("#fork-frames-s").addEventListener("change", (e) => {
+      const r = document.getElementById("dbg-int");
+      if (!r) return;
+      const ms = Math.min(Math.max(Math.round((Number(e.target.value) || 1) * 10) * 100, 100), 5000);
+      e.target.value = (ms / 1000).toFixed(1);
+      r.value = String(ms);
+      r.dispatchEvent(new Event("input"));
+    });
+    sec.querySelector("#fork-frames-open").addEventListener("click", () => document.getElementById("dbg-open")?.click());
   }
+  // (a moment saved, or not: told where)
+  try {
+    window.__TAURI__.event.listen("fork-evidence", (e) => {
+      const st = document.getElementById("fork-ev-status");
+      const p = e.payload || {};
+      if (st) st.textContent = p.error ? t("Moment {n} could not be saved: {e}", { n: p.n, e: p.error }) : t("Moment {n} saved ({frames} frames): {folder}", { n: p.n, frames: p.frames, folder: p.folder });
+    });
+  } catch (e) {}
   drawMeasure();
   new MutationObserver(() => drawMeasure()).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
 

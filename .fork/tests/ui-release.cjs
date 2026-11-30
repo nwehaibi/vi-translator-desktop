@@ -101,6 +101,8 @@ async function run(browser, { dev, lang, update = null, source = "" }) {
         fork_settings_get: () => fork,
         fork_settings_set: (a) => (fork = { ...a.value }),
         fork_open_log_folder: "C:/data",
+        fork_evidence_mark: 1,
+        fork_open_evidence_folder: "C:/data/fork-evidence",
         fork_picture_status: () => pic,
         fork_picture_set: (a) => {
           fork = { ...fork, xbox_picture_1080: !!a.on };
@@ -159,6 +161,26 @@ async function run(browser, { dev, lang, update = null, source = "" }) {
   // a part of a session's log is 16 MB at the least (nothing is deleted when one is full)
   const mb = await page.evaluate(() => { const i = document.getElementById("fork-log-mb"); return i ? [i.min, i.value] : null; });
   check(mb && mb[0] === "16" && Number(mb[1]) >= 16, `${label}: a log part is 16 MB at the least (${mb})`);
+  // the evidence recorder (fork-settings.json: evidence): its switch saves it, its button marks a moment, and the
+  // original's frame saver is driven through its own controls (Debugging's, hidden in a release build)
+  for (const id of ["#fork-ev", "#fork-ev-mark", "#fork-ev-open", "#fork-frames", "#fork-frames-s", "#fork-frames-open"]) {
+    check(await page.isVisible(id), `${label}: ${id} can be seen on the Show on tab`);
+  }
+  check(await page.isDisabled("#fork-ev-mark"), `${label}: no moment can be marked with the recorder off`);
+  await page.click("#fork-ev", { timeout: 3000 }).catch(() => {});
+  const evSaved = await page
+    .waitForFunction(() => window.__calls.some((c) => c[0] === "fork_settings_set" && c[1] && c[1].value && c[1].value.evidence === true), null, { timeout: 5000 })
+    .then(() => true)
+    .catch(() => false);
+  check(evSaved, `${label}: the switch saves the evidence recorder's setting`);
+  await page.waitForFunction(() => !document.getElementById("fork-ev-mark").disabled, null, { timeout: 3000 }).catch(() => {});
+  await page.click("#fork-ev-mark", { timeout: 3000 }).catch(() => {});
+  const marked = await page.waitForFunction(() => window.__calls.some((c) => c[0] === "fork_evidence_mark"), null, { timeout: 3000 }).then(() => true).catch(() => false);
+  check(marked, `${label}: the button marks a moment`);
+  await page.click("#fork-frames", { timeout: 3000 }).catch(() => {});
+  const frames = await page.evaluate(() => [!!document.getElementById("dbg-save")?.checked, typeof cfg === "object" && cfg ? cfg.debug_save_frames : null]);
+  check(frames[0] === true && frames[1] === true, `${label}: the frame saver's switch is the original's own (${frames})`);
+  await page.click("#fork-frames", { timeout: 3000 }).catch(() => {});
   // an update of the original: announced only
   if (update) {
     const bar = await page.waitForFunction(() => !document.getElementById("update-bar").classList.contains("hidden") && /1\.4\.5/.test(document.getElementById("update-text").textContent) && document.getElementById("update-now").textContent !== "Update now", null, { timeout: 5000 }).then(() => true).catch(() => false);
