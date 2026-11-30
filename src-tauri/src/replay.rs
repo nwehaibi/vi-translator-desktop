@@ -109,6 +109,14 @@ pub fn cli(args: &[String]) -> Option<i32> {
             eprintln!("\n→ {}\n→ {}\n→ {}", a.display(), j.display(), c.display());
         })));
     }
+    if args.iter().any(|a| a == "--fork-hud") {
+        let files: Vec<String> = args.iter().skip_while(|a| *a != "--fork-hud").skip(1).filter(|a| a.ends_with(".png") || a.ends_with(".jpg")).cloned().collect();
+        if files.is_empty() {
+            eprintln!("usage: --fork-hud <frame.png|jpg>...");
+            return Some(2);
+        }
+        return Some(finish(hud_probe(&files)));
+    }
     if args.iter().any(|a| a == "--fork-phone") {
         let files: Vec<String> = args.iter().skip_while(|a| *a != "--fork-phone").skip(1).filter(|a| a.ends_with(".png") || a.ends_with(".jpg")).cloned().collect();
         if files.is_empty() {
@@ -1144,6 +1152,38 @@ fn gold_draft(video: &str, out: &Path, fps: f64) -> anyhow::Result<()> {
 
 /// The lines read in an area of a frame, as the reading takes them (stacked areas line by line), without
 /// the reading's own filters: a short line ("No.") is kept for the reference.
+/// `--fork-hud <frames>…`: the interaction prompts and a vehicle's card on saved frames, as the reader reads them with
+/// their switches on: the buttons found, each prompt's words, colour and button, the card's name and rows.
+fn hud_probe(files: &[String]) -> anyhow::Result<()> {
+    use vi_translator_core::fork::{hud, xbox_pages};
+    use vi_translator_core::frame::FrameData;
+    xbox_pages::set_switch(true);
+    xbox_pages::follow("xbox:probe");
+    Ocr::init_thread();
+    let ocr = Ocr::new()?;
+    for file in files {
+        let img = image::open(file)?.to_rgba8();
+        let (w, h) = img.dimensions();
+        let f = FrameData { w, h, rgba: img.into_raw(), seq: 1 };
+        let t = Instant::now();
+        let (buttons, prompts, card) = hud::read_frame(&f, &ocr);
+        println!("== {file} {w}x{h}: {} buttons, {} prompts ({} ms)", buttons.len(), prompts.len(), t.elapsed().as_millis());
+        for b in &buttons {
+            let p = prompts.iter().find(|p| p.icon == *b);
+            println!("   button {b:?} -> {:?}", p.map(|p| (p.en.as_str(), p.fg[0], p.png.is_some())));
+        }
+        if let Some(c) = card {
+            println!("   card {:?} at {:?}: {:?}", c.name, c.rect, c.rows.iter().map(|(t, v, i)| (t.as_str(), v.as_str(), i.is_some())).collect::<Vec<_>>());
+        }
+        if std::env::var_os("VIT_DISK_DEBUG").is_some() {
+            for w in hud::zone_words(&f, &ocr) {
+                println!("   word {:?} at {:?}", w.text, w.rect);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `--fork-phone <frames>… [--fixes on|off] [--marked <dir>]`: GTA VI's phone read in saved frames as the engine
 /// reads it, with this copy's Xbox fixes on (the default) or off, for comparing: the box found, the screen's corners,
 /// its turn, and each piece (its place on the screen, its text, its emojis). `--marked`: each frame's phone, as read

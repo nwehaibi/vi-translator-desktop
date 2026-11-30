@@ -13,7 +13,7 @@ pub fn apply(data_dir: &std::path::Path, s: &settings::ForkSettings) {
     vi_translator_core::fork::xbox_pages::set_fixes_off(s.xbox_fixes_off);
     vi_translator_core::fork::xbox_pages::set_switch(s.xbox_pages);
     vi_translator_core::fork::evidence::set_on(s.evidence);
-    vi_translator_core::fork::hud::set_prompts(s.xbox_prompts || s.xbox_vehicle);
+    vi_translator_core::fork::hud::set_prompts(s.xbox_prompts);
     vi_translator_core::fork::hud::set_vehicle(s.xbox_vehicle);
 }
 

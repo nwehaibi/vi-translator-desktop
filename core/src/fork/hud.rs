@@ -48,6 +48,12 @@ fn prompts_on() -> bool {
     PROMPTS_ON.load(Ordering::Relaxed) && xbox_pages::fixes()
 }
 
+/// The prompts looked for: for themselves, or for the vehicle's card over their BACK button. Each drawn, and its words
+/// translated, under its own switch only (the card's switch alone drew the prompts too: no longer).
+fn scanning() -> bool {
+    prompts_on() || vehicle_on()
+}
+
 type Box4 = (u32, u32, u32, u32);
 
 /// A prompt read: its word(s), where they are, its button (frame pixels), the word's colour, and the button's picture.
@@ -69,9 +75,15 @@ struct State {
     layout: Option<Value>,
     card: Option<Card>,
     card_layout: Option<Value>,
+    /// the reader's last pass over a frame (the overlays drawn only while it's going on: see `into_state`)
+    stepped: Option<Instant>,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { buttons: Vec::new(), read_at: None, prompts: Vec::new(), layout: None, card: None, card_layout: None });
+static STATE: Mutex<State> = Mutex::new(State { buttons: Vec::new(), read_at: None, prompts: Vec::new(), layout: None, card: None, card_layout: None, stepped: None });
+
+/// How long the overlays last with no pass of the reader over a frame (frames stopped, a page up: its pass ends
+/// before this one's): the prompts of a moment ago are not drawn over the next thing.
+const STALE: Duration = Duration::from_millis(1500);
 
 /// A vehicle's card read: its name (kept as the game writes it), its rows (a title and its value, the value's icon cut
 /// from the frame), where it is (frame pixels).
@@ -138,7 +150,11 @@ fn lum(f: &FrameData, x: u32, y: u32) -> u8 {
 }
 
 /// The buttons in the zone: solid light shapes, about square, a dark mark inside (the original's icon test at the
-/// stream's levels), as tall as a button can be at this size of picture.
+/// stream's levels), as tall as a button can be at this size of picture. And a button held (a ring round it, the
+/// game's "hold" prompt) whose own mark is too faint to tell: a trigger's "LT" on the stream, letters 20 to 35 levels
+/// under its light, where a lamp's glow varies as much — the ring is the button then, a thin light ring about square
+/// with a solid light shape in its middle. (In the user's 53 pictures and the 9 made from one, every such ring was a
+/// button's: "TOURISTS" and "LOCAL" with LT, and the PlayStation's ◯ in older ones.)
 pub fn buttons(f: &FrameData) -> Vec<Box4> {
     let (zx, zy, zw, zh) = zone(f.w, f.h);
     let thr = xbox_pages::icon_light(200);
@@ -148,6 +164,8 @@ pub fn buttons(f: &FrameData) -> Vec<Box4> {
     let mut seen = vec![false; (zw * zh) as usize];
     let at = |x: u32, y: u32| ((y - zy) * zw + (x - zx)) as usize;
     let mut out = Vec::new();
+    // (every light shape a ring's middle could be: its box and its pixels)
+    let mut shapes: Vec<(Box4, u32)> = Vec::new();
     for y in zy..zy + zh {
         for x in zx..zx + zw {
             if seen[at(x, y)] || lum(f, x, y) <= thr {
@@ -171,6 +189,9 @@ pub fn buttons(f: &FrameData) -> Vec<Box4> {
                 }
             }
             let (bw, bh) = (x1 - x0 + 1, y1 - y0 + 1);
+            if bh >= min_h / 3 && bh <= max_h * 2 {
+                shapes.push(((x0, y0, bw, bh), n));
+            }
             let ratio = bw as f64 / bh as f64;
             if bh < min_h || bh > max_h || !(0.75..=1.6).contains(&ratio) {
                 continue;
@@ -189,6 +210,30 @@ pub fn buttons(f: &FrameData) -> Vec<Box4> {
             out.push((x0, y0, bw, bh));
         }
     }
+    // the held buttons: a ring with a solid shape in its middle, no button found in it already
+    for &(r, n) in &shapes {
+        let ratio = r.2 as f64 / r.3 as f64;
+        let fill = n as f64 / (r.2 * r.3) as f64;
+        if r.3 < min_h || r.3 > max_h * 11 / 10 || !(0.8..=1.25).contains(&ratio) || !(0.12..=0.40).contains(&fill) {
+            continue;
+        }
+        let inside = |b: &Box4| b.0 > r.0 && b.1 > r.1 && b.0 + b.2 < r.0 + r.2 && b.1 + b.3 < r.1 + r.3;
+        if out.iter().any(inside) {
+            continue;
+        }
+        let (cx, cy) = (r.0 * 2 + r.2, r.1 * 2 + r.3);
+        let middle = shapes.iter().any(|&(b, bn)| {
+            inside(&b)
+                && (b.0 * 2 + b.2).abs_diff(cx) * 5 <= r.2 * 2
+                && (b.1 * 2 + b.3).abs_diff(cy) * 5 <= r.3 * 2
+                && bn * 10 >= b.2 * b.3 * 6
+                && b.3 * 10 >= r.3 * 4
+        });
+        if middle {
+            out.push(r);
+        }
+    }
+    out.sort_by_key(|b| (b.1, b.0));
     out
 }
 
@@ -198,21 +243,31 @@ pub fn prompts(f: &FrameData, buttons: &[Box4], words: &[Word]) -> Vec<Prompt> {
     let mut out = Vec::new();
     for &b in buttons {
         let mid = b.1 + b.3 / 2;
-        // the line's words: centred on the button's middle, ending within a button's width left of it
+        // the line's words: centred on the button's middle, ending within a button's width left of it — not a button
+        // read as a "word" ("@", "©": the reading takes the buttons too)
+        let on_a_button = |w: &Word| {
+            buttons.iter().any(|o| {
+                let ix = (w.rect.0 + w.rect.2).min(o.0 + o.2).saturating_sub(w.rect.0.max(o.0));
+                let iy = (w.rect.1 + w.rect.3).min(o.1 + o.3).saturating_sub(w.rect.1.max(o.1));
+                ix * iy * 2 > w.rect.2 * w.rect.3
+            })
+        };
         let mut line: Vec<&Word> = words
             .iter()
             .filter(|w| {
                 let wm = w.rect.1 + w.rect.3 / 2;
-                wm.abs_diff(mid) * 2 <= b.3 && w.rect.0 + w.rect.2 <= b.0 && w.rect.3 * 10 <= b.3 * 13
+                wm.abs_diff(mid) * 2 <= b.3 && w.rect.0 + w.rect.2 <= b.0 && w.rect.3 * 10 <= b.3 * 13 && !on_a_button(w)
             })
             .collect();
         line.sort_by_key(|w| w.rect.0);
-        // (the words next to each other up to the button: what's further left is other text)
+        // (the words next to each other up to the button: what's further left is other text, or another button's —
+        // a row of a page's buttons, "STUDIO Ⓐ SELECT Ⓑ BACK": each its own word)
         let mut keep: Vec<&Word> = Vec::new();
         let mut edge = b.0;
         for w in line.iter().rev() {
             let gap = edge.saturating_sub(w.rect.0 + w.rect.2);
-            if gap > b.3 * 3 / 2 {
+            let between = buttons.iter().any(|o| *o != b && o.0 >= w.rect.0 + w.rect.2 && o.0 + o.2 <= edge && o.1 < b.1 + b.3 && b.1 < o.1 + o.3);
+            if gap > b.3 * 3 / 2 || between {
                 break;
             }
             keep.push(w);
@@ -284,70 +339,101 @@ fn layout(f: &FrameData, prompts: &[Prompt], arabic: &dyn Fn(&str) -> Option<Str
     (!buttons.is_empty()).then(|| serde_json::to_value(ScreenLayout { id: "fork_prompts".into(), buttons, ..Default::default() }).unwrap_or_default())
 }
 
+/// The words the reading finds in the prompts' zone (frame pixels).
+pub fn zone_words(f: &FrameData, ocr: &Ocr) -> Vec<Word> {
+    let (zx, zy, zw, zh) = zone(f.w, f.h);
+    Crop::from_frame(&f.rgba, f.w, f.h, zx as f64 / f.w as f64, zy as f64 / f.h as f64, zw as f64 / f.w as f64, zh as f64 / f.h as f64)
+        .and_then(|c| ocr.recognize(&c).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|w| Word { rect: (w.rect.0 + zx, w.rect.1 + zy, w.rect.2, w.rect.3), ..w })
+        .collect()
+}
+
+/// The prompts on a frame, read now (their words, colours and buttons' pictures).
+fn read_prompts(f: &FrameData, ocr: &Ocr, found: &[Box4]) -> Vec<Prompt> {
+    let mut ps = prompts(f, found, &zone_words(f, ocr));
+    for p in &mut ps {
+        p.png = button_png(f, p.icon);
+    }
+    ps
+}
+
+/// The vehicle's card over a BACK button, read now (each row's value with its icon).
+fn read_card(f: &FrameData, ocr: &Ocr, back: Box4) -> Option<Card> {
+    let (x0, y0) = (f.w * 60 / 100, f.h * 55 / 100);
+    let (zw, zh) = ((back.0 + back.2 + 4).min(f.w).saturating_sub(x0), back.1.saturating_sub(y0));
+    if zw == 0 || zh == 0 {
+        return None;
+    }
+    let words: Vec<Word> = Crop::from_frame(&f.rgba, f.w, f.h, x0 as f64 / f.w as f64, y0 as f64 / f.h as f64, zw as f64 / f.w as f64, zh as f64 / f.h as f64)
+        .and_then(|c| ocr.recognize(&c).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|w| Word { rect: (w.rect.0 + x0, w.rect.1 + y0, w.rect.2, w.rect.3), ..w })
+        .collect();
+    card(&words, back).map(|(name, rows, rect)| Card {
+        name,
+        rows: rows
+            .into_iter()
+            .map(|(t, v, vr)| {
+                // (its icon: the shape right of the value, about a line and a half across)
+                let side = vr.3 * 2;
+                let icon = (vr.0 + vr.2 + vr.3 / 3, (vr.1 + vr.3 / 2).saturating_sub(side / 2), side, side);
+                (t, v, button_png(f, icon))
+            })
+            .collect(),
+        rect,
+    })
+}
+
+/// A frame read as the reader reads it, all at once, for the tools (`--fork-hud`): its buttons, its prompts, and the
+/// vehicle's card over their BACK. Whatever the switches.
+pub fn read_frame(f: &FrameData, ocr: &Ocr) -> (Vec<Box4>, Vec<Prompt>, Option<Card>) {
+    let found = buttons(f);
+    let ps = if found.is_empty() { Vec::new() } else { read_prompts(f, ocr, &found) };
+    let card = ps.iter().find(|p| p.en == "BACK").and_then(|p| read_card(f, ocr, p.icon));
+    (found, ps, card)
+}
+
 /// One pass of the reader: the prompts on this frame (`ocr` reads their words, when their buttons moved), their Arabic
 /// from `known` (the memory, the session's translations, the layout's words), the others asked of the translator with
 /// `ask`. `phone`: the phone is up (its buttons are the phone's).
 pub fn step(f: &FrameData, ocr: &Ocr, known: &dyn Fn(&str) -> Option<String>, ask: &mut dyn FnMut(&str), phone: bool) {
     let mut s = STATE.lock().unwrap();
-    if !prompts_on() || phone {
+    if !scanning() || phone {
         *s = State::default();
         return;
     }
+    s.stepped = Some(Instant::now());
     let found = buttons(f);
     // (the same buttons in the same places, read less than a second ago: the same prompts)
     let near = |a: &Box4, b: &Box4| a.0.abs_diff(b.0) <= 4 && a.1.abs_diff(b.1) <= 4 && a.2.abs_diff(b.2) <= 4 && a.3.abs_diff(b.3) <= 4;
     let same = found.len() == s.buttons.len() && found.iter().zip(&s.buttons).all(|(a, b)| near(a, b));
     if found.is_empty() {
-        *s = State::default();
+        *s = State { stepped: s.stepped, ..State::default() };
         return;
     }
     if !same || s.read_at.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
-        let (zx, zy, zw, zh) = zone(f.w, f.h);
-        let words: Vec<Word> = Crop::from_frame(&f.rgba, f.w, f.h, zx as f64 / f.w as f64, zy as f64 / f.h as f64, zw as f64 / f.w as f64, zh as f64 / f.h as f64)
-            .and_then(|c| ocr.recognize(&c).ok())
-            .unwrap_or_default()
-            .into_iter()
-            .map(|w| Word { rect: (w.rect.0 + zx, w.rect.1 + zy, w.rect.2, w.rect.3), ..w })
-            .collect();
-        let mut ps = prompts(f, &found, &words);
-        for p in &mut ps {
-            p.png = button_png(f, p.icon);
-        }
-        s.prompts = ps;
+        s.prompts = read_prompts(f, ocr, &found);
         s.buttons = found;
         s.read_at = Some(Instant::now());
     }
-    for p in &s.prompts {
-        if known(&p.en).is_none() {
-            ask(&p.en);
+    if prompts_on() {
+        for p in &s.prompts {
+            if known(&p.en).is_none() {
+                ask(&p.en);
+            }
         }
+        s.layout = layout(f, &s.prompts, known);
+    } else {
+        s.layout = None;
     }
-    s.layout = layout(f, &s.prompts, known);
     // the vehicle's card, over the BACK button (read with the prompts, when the buttons moved)
     if vehicle_on() {
         if let Some(back) = s.prompts.iter().find(|p| p.en == "BACK").map(|p| p.icon) {
             if s.card.is_none() || s.read_at.is_some_and(|t| t.elapsed() < Duration::from_millis(100)) {
-                let (x0, y0) = (f.w * 60 / 100, f.h * 55 / 100);
-                let (zw, zh) = ((back.0 + back.2 + 4).min(f.w) - x0, back.1.saturating_sub(y0));
-                let words: Vec<Word> = Crop::from_frame(&f.rgba, f.w, f.h, x0 as f64 / f.w as f64, y0 as f64 / f.h as f64, zw as f64 / f.w as f64, zh as f64 / f.h as f64)
-                    .and_then(|c| ocr.recognize(&c).ok())
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|w| Word { rect: (w.rect.0 + x0, w.rect.1 + y0, w.rect.2, w.rect.3), ..w })
-                    .collect();
-                s.card = card(&words, back).map(|(name, rows, rect)| Card {
-                    name,
-                    rows: rows
-                        .into_iter()
-                        .map(|(t, v, vr)| {
-                            // (its icon: the shape right of the value, about a line and a half across)
-                            let side = vr.3 * 2;
-                            let icon = (vr.0 + vr.2 + vr.3 / 3, (vr.1 + vr.3 / 2).saturating_sub(side / 2), side, side);
-                            (t, v, button_png(f, icon))
-                        })
-                        .collect(),
-                    rect,
-                });
+                s.card = read_card(f, ocr, back);
             }
         } else {
             s.card = None;
@@ -376,7 +462,13 @@ pub fn step(f: &FrameData, ocr: &Ocr, known: &dyn Fn(&str) -> Option<String>, as
 /// The overlays for a TV's state (`state["fork_hud"]`: layouts the TV page draws as a page's, beside the subtitles).
 pub fn into_state(state: &mut Value) {
     let s = STATE.lock().unwrap();
-    let list: Vec<Value> = s.layout.iter().chain(s.card_layout.iter()).cloned().collect();
+    // (a game's page up: its own buttons are drawn by the original, translated — and the reader's pass ends before
+    // this one's while it's up, so these would be the prompts from before it)
+    if state.get("screen").is_some_and(|v| !v.is_null()) || s.stepped.is_none_or(|t| t.elapsed() > STALE) {
+        return;
+    }
+    let (p, v) = (prompts_on(), vehicle_on());
+    let list: Vec<Value> = s.layout.iter().filter(|_| p).chain(s.card_layout.iter().filter(|_| v)).cloned().collect();
     if !list.is_empty() {
         state["fork_hud"] = Value::Array(list);
     }
@@ -458,6 +550,110 @@ mod tests {
         assert!(rect.0 == 1330 && rect.0 + rect.2 >= 1820);
         // a single row (a line of text with a gap, over a BACK): no card
         assert!(card(&words[2..5], (1853, 1024, 27, 27)).is_none());
+    }
+
+    #[test]
+    fn fork_a_held_buttons_ring_is_its_button_when_its_own_mark_is_faint() {
+        xbox_pages::test_active(Some(true));
+        // a held trigger (1080p, at the stream's levels): a ring 40 px across, 4 thick; in its middle a light box 22 tall
+        // whose letters are only 25 levels under it; a word left of the ring
+        let (w, h) = (1920u32, 1080u32);
+        let mut rgba = vec![0u8; (w * h * 4) as usize];
+        for p in rgba.chunks_mut(4) {
+            p.copy_from_slice(&[50, 60, 40, 255]);
+        }
+        let mut put = |x: u32, y: u32, v: u8| {
+            let i = ((y * w + x) * 4) as usize;
+            rgba[i..i + 3].copy_from_slice(&[v, v, v]);
+        };
+        let (cx, cy) = (1860.0, 1000.0);
+        for yy in 975..1025u32 {
+            for xx in 1835..1885u32 {
+                let d = ((xx as f64 + 0.5 - cx).powi(2) + (yy as f64 + 0.5 - cy).powi(2)).sqrt();
+                if (16.0..=20.0).contains(&d) {
+                    put(xx, yy, 210);
+                }
+            }
+        }
+        for yy in 989..1011u32 {
+            for xx in 1849..1871u32 {
+                let letter = (1854..1857).contains(&xx) || (1862..1865).contains(&xx) || (1005..1008).contains(&yy);
+                put(xx, yy, if letter { 185 } else { 210 });
+            }
+        }
+        for yy in 991..1009u32 {
+            for xx in (1700..1830).step_by(4) {
+                put(xx, yy, 205);
+            }
+        }
+        let f = FrameData { w, h, rgba, seq: 1 };
+        let bs = buttons(&f);
+        assert_eq!(bs, [(1840, 980, 40, 40)], "the ring, its box");
+        let words = [Word { text: "LOREM".into(), rect: (1700, 991, 130, 18), line: 0 }];
+        let ps = prompts(&f, &bs, &words);
+        assert_eq!(ps.iter().map(|p| p.en.as_str()).collect::<Vec<_>>(), ["LOREM"]);
+        // a ring with nothing in its middle (a sign's outline, a wheel's rim): no button
+        let mut empty = f;
+        for yy in 989..1011u32 {
+            for xx in 1849..1871u32 {
+                let i = ((yy * w + xx) * 4) as usize;
+                empty.rgba[i..i + 3].copy_from_slice(&[50, 60, 40]);
+            }
+        }
+        assert!(buttons(&empty).is_empty());
+        xbox_pages::test_active(None);
+    }
+
+    #[test]
+    fn fork_each_overlay_under_its_own_switch() {
+        xbox_pages::test_active(Some(true));
+        {
+            let mut s = STATE.lock().unwrap();
+            s.layout = Some(json!({ "id": "fork_prompts" }));
+            s.card_layout = Some(json!({ "id": "fork_vehicle" }));
+            s.stepped = Some(Instant::now());
+        }
+        let ids = |p: bool, v: bool| {
+            set_prompts(p);
+            set_vehicle(v);
+            let mut st = json!({});
+            into_state(&mut st);
+            st["fork_hud"].as_array().map(|a| a.iter().map(|x| x["id"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>()).unwrap_or_default()
+        };
+        assert_eq!(ids(true, true), ["fork_prompts", "fork_vehicle"]);
+        // the card's switch alone: the card, not the prompts (looked for all the same, for the card's BACK)
+        assert_eq!(ids(false, true), ["fork_vehicle"]);
+        assert!(scanning());
+        assert_eq!(ids(true, false), ["fork_prompts"]);
+        assert!(ids(false, false).is_empty());
+        assert!(!scanning());
+        // a game's page up: none (its own buttons are the original's); the reader's last pass long ago: none
+        set_prompts(true);
+        set_vehicle(true);
+        let mut with_page = json!({ "screen": { "id": "gta6_pause" } });
+        into_state(&mut with_page);
+        assert!(with_page.get("fork_hud").is_none());
+        STATE.lock().unwrap().stepped = Some(Instant::now() - STALE - Duration::from_millis(10));
+        assert!(ids(true, true).is_empty());
+        set_prompts(false);
+        set_vehicle(false);
+        *STATE.lock().unwrap() = State::default();
+        xbox_pages::test_active(None);
+    }
+
+    #[test]
+    fn fork_a_row_of_buttons_each_its_own_word() {
+        xbox_pages::test_active(Some(true));
+        // a page's row at the bottom right: "STUDIO Ⓐ SELECT Ⓑ BACK Ⓧ", each button 28 px, its word 10 px left of it
+        let (f, _) = frame(&[]);
+        let b = |x: u32| (x, 1040u32, 28u32, 28u32);
+        let bs = [b(1600), b(1720), b(1860)];
+        let w = |t: &str, x: u32, ww: u32| Word { text: t.into(), rect: (x, 1045, ww, 18), line: 0 };
+        // (each button read as a "word" too, as the reading does)
+        let words = [w("STUDIO", 1510, 80), Word { text: "@".into(), rect: b(1600), line: 0 }, w("SELECT", 1638, 72), Word { text: "©".into(), rect: b(1720), line: 0 }, w("BACK", 1800, 50)];
+        let ps = prompts(&f, &bs, &words);
+        xbox_pages::test_active(None);
+        assert_eq!(ps.iter().map(|p| p.en.as_str()).collect::<Vec<_>>(), ["STUDIO", "SELECT", "BACK"]);
     }
 
     #[test]
