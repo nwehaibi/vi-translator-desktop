@@ -483,6 +483,7 @@ pub fn on_screen(q: [(f64, f64); 4], r: (u32, u32, u32, u32)) -> Option<[f64; 4]
 
 pub fn read_screen_any(ocr: &Ocr, rgba: &[u8], fw: u32, fh: u32, screen: (u32, u32, u32, u32)) -> Read {
     let quad = screen_quad(rgba, fw, fh, screen);
+    crate::fork::phone_fix::seed_corners(rgba, fw, fh, screen, quad); // fork: on an Xbox, these corners not looked for again on this frame (fork/phone_fix.rs)
     let (pieces, angle) = read_screen_at(ocr, rgba, fw, fh, screen);
     if angle.abs() < 1.0 || angle.abs() > 35.0 {
         let (photos, stickers) = photos_and_stickers(rgba, fw, fh, quad.map(|q| quad_box(q)).unwrap_or(screen), &pieces);

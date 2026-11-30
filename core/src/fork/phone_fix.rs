@@ -35,7 +35,15 @@ use crate::phone::Piece;
 thread_local! {
     /// The original's search run again with a scene's colour cast allowed (see `tinted`).
     static TINT: Cell<bool> = const { Cell::new(false) };
+    /// When that search last found no phone (the reading's own thread: see `tinted`).
+    static TINT_MISS: Cell<Option<Instant>> = const { Cell::new(None) };
 }
+
+/// How long after a search with a cast found no phone the next one waits: the search costs as much as the original's
+/// own (7 ms a 1080p frame, measured), and half the game's frames without a phone have light under a warm cast (30 of
+/// 56 of the user's). A phone brought up stays up for seconds; in a warm scene it's found a second late at most (in
+/// any other, by the original's own search at once).
+const TINT_AGAIN: Duration = Duration::from_millis(1000);
 
 /// How far apart a light cell's channels can be (phone.rs `find_screen_at`): the original's 30, or a fifth of its
 /// brightest while `tinted` runs the search.
@@ -43,14 +51,52 @@ pub fn light_spread(hi: i32) -> i32 {
     if TINT.with(Cell::get) { 30.max(hi / 5) } else { 30 }
 }
 
-/// The original's search (`find`) once more with a colour cast allowed: only on an Xbox with its fixes on.
+/// The original's search once more with a colour cast allowed (`tinted`), in a frame with light under a cast at all:
+/// the light pixels only a cast lets in (a fifth of the brightest channel apart, more than the original's 30), on a
+/// grid of every 8th pixel, a two-hundredth of them at least — a phone takes 3 % of the frame at least, its screen
+/// in a warm scene half such pixels and more (the user's chat: see FORK.md). A frame with too few (0.1 ms to look) is
+/// no search (7 ms a 1080p frame).
+pub fn tinted_in<T>(rgba: &[u8], fw: u32, fh: u32, find: impl FnOnce() -> Option<T>) -> Option<T> {
+    if !xbox_pages::fixes() {
+        return None;
+    }
+    let (mut all, mut cast) = (0u32, 0u32);
+    for y in (0..fh).step_by(8) {
+        for x in (0..fw).step_by(8) {
+            let i = ((y * fw + x) * 4) as usize;
+            let (r, g, b) = (rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32);
+            let (lo, hi) = (r.min(g).min(b), r.max(g).max(b));
+            all += 1;
+            if lo >= 75 && hi - lo > 30 && hi - lo <= hi / 5 {
+                cast += 1;
+            }
+        }
+    }
+    if cast * 200 < all {
+        return None;
+    }
+    tinted(find)
+}
+
+/// A search with a cast now looked for again at once, whatever the last one found (frames read one by one, each on
+/// its own: the tools, not the reading).
+pub fn tint_afresh() {
+    TINT_MISS.with(|m| m.set(None));
+}
+
+/// The original's search (`find`) once more with a colour cast allowed: only on an Xbox with its fixes on, and not
+/// within `TINT_AGAIN` of one that found no phone.
 pub fn tinted<T>(find: impl FnOnce() -> Option<T>) -> Option<T> {
     if !xbox_pages::fixes() {
+        return None;
+    }
+    if TINT_MISS.with(Cell::get).is_some_and(|t| t.elapsed() < TINT_AGAIN) {
         return None;
     }
     TINT.with(|t| t.set(true));
     let r = find();
     TINT.with(|t| t.set(false));
+    TINT_MISS.with(|m| m.set(if r.is_none() { Some(Instant::now()) } else { None }));
     r
 }
 
@@ -338,9 +384,17 @@ thread_local! {
     static CORNERS: std::cell::RefCell<Option<((usize, u32, u32, Box4, u64), Option<[(f64, f64); 4]>)>> = const { std::cell::RefCell::new(None) };
 }
 
-/// The screen's own corners in a frame (the original's `phone::screen_quad`), found once for the same frame and box:
-/// the reading asks for them on each of its rows' colours.
-pub fn corners(rgba: &[u8], fw: u32, fh: u32, screen: Box4) -> Option<[(f64, f64); 4]> {
+/// The corners the original found for a frame and a box (phone.rs `read_screen_any`), kept for `corners`: the same
+/// search not made twice on one frame (2 to 8 ms, measured).
+pub fn seed_corners(rgba: &[u8], fw: u32, fh: u32, screen: Box4, q: Option<[(f64, f64); 4]>) {
+    if xbox_pages::fixes() {
+        let key = corners_key(rgba, fw, fh, screen);
+        CORNERS.with(|c| *c.borrow_mut() = Some((key, q)));
+    }
+}
+
+/// A frame's and a box's key for the corners kept: the frame's buffer, its size, the box, a few of its pixels.
+fn corners_key(rgba: &[u8], fw: u32, fh: u32, screen: Box4) -> (usize, u32, u32, Box4, u64) {
     let mut h: u64 = 1469598103934665603;
     for k in 0..16u32 {
         let (x, y) = ((screen.0 + screen.2 * (k % 4 + 1) / 5).min(fw - 1), (screen.1 + screen.3 * (k / 4 + 1) / 5).min(fh - 1));
@@ -349,7 +403,13 @@ pub fn corners(rgba: &[u8], fw: u32, fh: u32, screen: Box4) -> Option<[(f64, f64
             h = (h ^ rgba[i + c] as u64).wrapping_mul(1099511628211);
         }
     }
-    let key = (rgba.as_ptr() as usize, fw, fh, screen, h);
+    (rgba.as_ptr() as usize, fw, fh, screen, h)
+}
+
+/// The screen's own corners in a frame (the original's `phone::screen_quad`), found once for the same frame and box:
+/// the reading asks for them on each of its rows' colours.
+pub fn corners(rgba: &[u8], fw: u32, fh: u32, screen: Box4) -> Option<[(f64, f64); 4]> {
+    let key = corners_key(rgba, fw, fh, screen);
     if let Some(q) = CORNERS.with(|c| c.borrow().as_ref().filter(|(k, _)| *k == key).map(|(_, q)| *q)) {
         return q;
     }
@@ -762,6 +822,15 @@ mod tests {
         xbox_pages::test_active(Some(true));
         assert_eq!(tinted(|| Some(light_spread(227))), Some(45));
         assert_eq!(light_spread(227), 30, "only while the search runs");
+        // found none: not looked for again for a moment (a phone found: looked for on every frame)
+        let mut searched = 0;
+        assert_eq!(tinted(|| { searched += 1; None::<i32> }), None);
+        assert_eq!(tinted(|| { searched += 1; Some(1) }), None);
+        assert_eq!(searched, 1);
+        TINT_MISS.with(|m| m.set(Some(Instant::now() - TINT_AGAIN)));
+        assert_eq!(tinted(|| { searched += 1; Some(1) }), Some(1));
+        assert_eq!(tinted(|| { searched += 1; Some(2) }), Some(2));
+        assert_eq!(searched, 3);
         xbox_pages::test_active(None);
     }
 

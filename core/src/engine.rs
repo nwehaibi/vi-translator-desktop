@@ -1585,7 +1585,7 @@ impl Reader {
                 let found = if c.phone_text() {
                     crate::phone::find_screen(&f.rgba, f.w, f.h)
                         // fork: on an Xbox, looked for again with the scene's colour cast allowed (fork/phone_fix.rs)
-                        .or_else(|| crate::fork::phone_fix::tinted(|| crate::phone::find_screen(&f.rgba, f.w, f.h)))
+                        .or_else(|| crate::fork::phone_fix::tinted_in(&f.rgba, f.w, f.h, || crate::phone::find_screen(&f.rgba, f.w, f.h)))
                         // (a short light part, a Snapmatic post's caption: a phone only with its buttons up)
                         .or_else(|| crate::phone::find_screen_unsure(&f.rgba, f.w, f.h).filter(|_| crate::phone::phone_buttons(&crate::phone::read_buttons(ocr, &f.rgba, f.w, f.h))))
                         // (where the screen is, steady: a frame finding less of it is the last place — the reading

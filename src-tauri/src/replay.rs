@@ -1163,7 +1163,8 @@ fn phone_probe(files: &[String], fixes: bool, marked: Option<PathBuf>) -> anyhow
         let rgba = img.as_raw();
         println!("== {file} {w}x{h} fixes {}", if fixes { "on" } else { "off" });
         let t = Instant::now();
-        let found = phone::find_screen(rgba, w, h).or_else(|| phone_fix::tinted(|| phone::find_screen(rgba, w, h)));
+        phone_fix::tint_afresh();
+        let found = phone::find_screen(rgba, w, h).or_else(|| phone_fix::tinted_in(rgba, w, h, || phone::find_screen(rgba, w, h)));
         let Some(scr) = found else {
             println!("no screen ({} ms)", t.elapsed().as_millis());
             continue;
