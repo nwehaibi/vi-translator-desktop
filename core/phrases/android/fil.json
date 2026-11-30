@@ -63,5 +63,7 @@
  "As a camera (Android's)": "Bilang camera (sa Android)",
  "The app's USB video driver": "Ang USB video driver ng app",
  "Read the card": "Basahin ang card",
- "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "Tama ang Awtomatiko para sa karamihan ng telepono. Piliin ang USB driver ng app kung nakalista ang card bilang camera pero walang ipinapakitang larawan."
+ "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "Tama ang Awtomatiko para sa karamihan ng telepono. Piliin ang USB driver ng app kung nakalista ang card bilang camera pero walang ipinapakitang larawan.",
+ "The game's sound on the phone": "Ang tunog ng laro sa telepono",
+ "Plays the card's sound on the phone's speaker or headphones. Android asks for the microphone permission for it: that's how an app hears a USB sound device. Off: the sound only goes out of the card's HDMI out.": "Pinapatugtog ang tunog ng card sa speaker o headphones ng telepono. Hinihingi ng Android ang pahintulot sa mikropono para dito: ganoon naririnig ng app ang isang USB na sound device. Naka-off: lumalabas lang ang tunog sa HDMI out ng card."
 }

@@ -777,6 +777,7 @@ pub fn bottom_stack(words: &[Word], crop_h: f64) -> Vec<Word> {
     let centre = |l: &Line| (l.x0 + l.x1) / 2.0;
     let mut kept: Vec<Vec<usize>> = vec![first.idx.clone()];
     let (mut below, c) = (first.mid, centre(first));
+    let first_x = (first.x0, first.x1);
     for l in &lines[1..] {
         let pitch = below - l.mid;
         // (closer than a line: a piece of the same line the OCR read a little higher, a tall misread
@@ -787,7 +788,18 @@ pub fn bottom_stack(words: &[Word], crop_h: f64) -> Vec<Word> {
         }
         // (one speaker's wrapped lines are 34 px apart at 1080p, two speakers' blocks 44: a plate or a
         // sign as close is no words, left out above)
-        if !(1.15 * lh..=2.4 * lh).contains(&pitch) || (centre(l) - c).abs() > 3.0 * lh {
+        // (from 0.9 line heights, where "the same line" above ends: the OCR's line boxes are taller than
+        // the letters, 32 px for a line of the game's Small subtitles 35 px over the next — between 0.9
+        // and 1.15 line heights the line above was neither joined nor taken, and a wrapped line's top
+        // half went, now and then or for good: "He'll be alright." under "Jason: Hey, Cal's my guy…")
+        // (centred like it: its centre near the line under it, or the one of them inside the other's width
+        // — the OCR missing a few words of a line pulls its centre off: "get around it." of "I know
+        // you'll get around it." 100 px right of the long line above it, which was dropped)
+        let (lx0, lx1) = (first_x.0.max(l.x0), first_x.1.min(l.x1));
+        // (a quarter of the other's width at least: a shop sign's "COLLECTION" over a long line isn't one)
+        let (narrow, wide) = ((l.x1 - l.x0).min(first_x.1 - first_x.0), (l.x1 - l.x0).max(first_x.1 - first_x.0));
+        let nested = lx1 - lx0 >= narrow - lh && narrow >= wide / 4.0 && (centre(l) - c).abs() <= wide / 4.0;
+        if !(0.9 * lh..=2.4 * lh).contains(&pitch) || ((centre(l) - c).abs() > 3.0 * lh && !nested) {
             break;
         }
         below = l.mid;
@@ -826,6 +838,23 @@ pub fn stack_moving(words: &[Word], crop_h: f64) -> bool {
     let base = crop_h - 2.0 * lh;
     let lowest = words.iter().map(|w| w.rect.1 as f64 + w.rect.3 as f64 / 2.0).fold(f64::MIN, f64::max);
     lowest < base && lowest >= base - 2.6 * lh && looks_like_words(&clean(words))
+}
+
+/// A block up to a line's place over line 1, with nothing where line 1 is, read as if line 1 were
+/// there: GTA VI's subtitle box can keep an empty line under the text, two lines tall for a one-line
+/// subtitle ("Mia: of little dogs, and snakes, and shit." over an empty second line), and the line stays
+/// up for as long as it's shown; lines sliding up for a new one are there too for a moment. Empty when
+/// `bottom_stack` reads the area (a line at line 1) or nothing is that low.
+pub fn lifted_stack(words: &[Word], crop_h: f64) -> Vec<Word> {
+    if words.is_empty() || !bottom_stack(words, crop_h).is_empty() {
+        return Vec::new();
+    }
+    let mut hs: Vec<u32> = words.iter().map(|w| w.rect.3).collect();
+    hs.sort_unstable();
+    let lh = hs[(hs.len() * 9 / 10).min(hs.len() - 1)].max(6) as f64;
+    // (a line's place up: GTA VI's lines are 1.9 line heights apart; with bottom_stack's own two line
+    // heights, a bottom line up to four over the area's bottom — a car's lettering 4.5 up isn't one)
+    bottom_stack(words, crop_h - 2.0 * lh)
 }
 
 /// GTA VI stacks subtitle lines: two people's, the one speaking now in white and the other in grey
@@ -934,7 +963,7 @@ pub fn speaker_lines(c: &Crop, words: &[Word]) -> Vec<(String, f64)> {
 /// Acronyms ("LSPD", "FIB") and the usual vowel-less words ("Mr", "hmm", "shh") are fine.
 pub fn looks_like_words(text: &str) -> bool {
     let fixes = FIXES_EXTRA.read().unwrap();
-    const NO_VOWEL_OK: [&str; 16] = ["mr", "mrs", "ms", "dr", "st", "jr", "hmm", "hm", "mm", "shh", "sh", "psst", "pst", "brr", "grr", "pfft"];
+    const NO_VOWEL_OK: [&str; 23] = ["mr", "mrs", "ms", "dr", "st", "jr", "hmm", "hm", "mm", "shh", "sh", "psst", "pst", "brr", "grr", "pfft", "psh", "pssh", "tsk", "hmph", "pff", "mhm", "zzz"];
     let plausible = |w: &str| {
         let lower = w.to_lowercase();
         // (the game's layout update can name its own words, and junk it knows the OCR makes)
@@ -2131,6 +2160,32 @@ mod centered_tests {
     }
 
     #[test]
+    fn a_line_in_a_box_with_an_empty_line_under_it_is_read() {
+        // GTA VI at 1080p, Windows OCR, in the stacked reading's crop (389 px, from y 602): a one-line
+        // subtitle whose box keeps an empty second line under it sits a line's place up and stays there
+        // (debug frames 2026-11-29 22:59, frame 95), where the line before it sat at line 1 (frame 85)
+        let ws = |line: &[(&str, u32, u32, u32, u32)]| line.iter().map(|&(t, x, y, w, h)| Word { text: t.into(), rect: (x, y - 602, w, h), line: 0 }).collect::<Vec<_>>();
+        let up = ws(&[("Mia:", 741, 931, 39, 18), ("of", 789, 931, 24, 18), ("little", 822, 931, 50, 18), ("dogs,", 881, 931, 59, 23), ("and", 950, 931, 39, 18), ("snakes,", 998, 931, 80, 20), ("and", 1087, 931, 39, 18), ("shit.", 1135, 931, 45, 18)]);
+        let line1 = ws(&[("Mia:", 734, 966, 40, 17), ("He's", 783, 966, 45, 17), ("gonna", 836, 970, 68, 18), ("save", 914, 970, 48, 13), ("lives,", 971, 966, 52, 19), ("you", 1031, 970, 39, 18), ("know,", 1080, 966, 61, 19), ("like", 1150, 966, 37, 17)]);
+        assert_eq!(texts(&bottom_stack(&line1, 389.0)), "Mia: He's gonna save lives, you know, like");
+        assert!(bottom_stack(&up, 389.0).is_empty() && stack_moving(&up, 389.0));
+        assert_eq!(texts(&lifted_stack(&up, 389.0)), "Mia: of little dogs, and snakes, and shit.");
+        // the app's own OCR of it (crop 497 px): words 19 px tall with their middles at 446, "dogs," 24 with
+        // its middle at 449 — right at the edge of both line 1 and a line's place up
+        let app: Vec<Word> = ["Mia:", "of", "little", "dogs,", "and", "snakes,", "and", "shit."]
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let h = if *t == "dogs," { 24 } else { 19 };
+                let mid = if *t == "dogs," { 449 } else { 446 };
+                Word { text: (*t).into(), rect: (741 + 50 * i as u32, mid - h / 2, 45, h), line: 0 }
+            })
+            .collect();
+        assert!(bottom_stack(&app, 497.0).is_empty());
+        assert_eq!(texts(&lifted_stack(&app, 497.0)), "Mia: of little dogs, and snakes, and shit.");
+    }
+
+    #[test]
     fn stacked_lines_count_from_the_bottom_line_up() {
         // GTA VI at 1080p, in a crop ending at the area's bottom (991): lines 24 px tall, 44 apart (in
         // the crop: line 1's middle at 976 - 602), with short words a third smaller ("on", "re")
@@ -2183,12 +2238,81 @@ mod centered_tests {
         let sliding = [line(&[("Local:", 24), ("Go", 24), ("away.", 24)], 286), line(&[("Cops:", 24), ("Stop!", 24)], 330)].concat();
         assert!(bottom_stack(&sliding, 389.0).is_empty() && stack_moving(&sliding, 389.0));
         assert!(!stack_moving(&three, 389.0)); // (line 1 there: not moving)
+        // …and read as if line 1 were there (a box keeping an empty line under the text: the line stays up)
+        assert_eq!(texts(&lifted_stack(&sliding, 389.0)), "Local: Go away. Cops: Stop!");
+        assert!(lifted_stack(&three, 389.0).is_empty() && lifted_stack(&car, 389.0).is_empty());
         // a stray mark before a name goes
         let marked = line(&[("-", 10), ("Local:", 24), ("What", 24), ("the", 24), ("hell?", 24)], 374);
         assert_eq!(texts(&bottom_stack(&marked, 389.0)), "Local: What the hell?");
         // a line off to the side above line 1 isn't joined to it
         let side = [line(&[("Locals:", 24), ("again!", 24)], 374), vec![at("Garage", 100, 330, 24), at("menu", 180, 330, 24)]].concat();
         assert_eq!(texts(&bottom_stack(&side, 389.0)), "Locals: again!");
+    }
+
+    #[test]
+    fn a_wrapped_line_keeps_its_top_half_with_tall_ocr_boxes() {
+        // GTA VI's Small subtitles over a PS5 Remote Play stream (1080p), in the subtitles area's crop (128 px
+        // tall, from y 864): macOS Vision gives every word its line's box, 32 px tall for the top line (a name,
+        // capitals and descenders) and 28 for the bottom one, their middles 35 px apart — a pitch of 1.09 line
+        // heights. The top line was dropped and only "He'll be alright." was translated.
+        let word = |t: &str, x: u32, y: u32, h: u32| Word { text: t.into(), rect: (x, y, 10 * t.len() as u32, h), line: 0 };
+        let mut x = 449;
+        let mut top = Vec::new();
+        for t in ["Jason:", "Hey,", "Cal's", "my", "guy.", "He's", "just-", "he's", "a", "little", "dramatic."] {
+            top.push(word(t, x, 62, 32));
+            x += 10 * t.len() as u32 + 8;
+        }
+        let bottom = vec![word("He'll", 683, 99, 28), word("be", 740, 99, 28), word("alright.", 770, 99, 28)];
+        let both = [top, bottom].concat();
+        assert_eq!(
+            texts(&bottom_stack(&both, 128.0)),
+            "Jason: Hey, Cal's my guy. He's just- he's a little dramatic. He'll be alright."
+        );
+    }
+
+    #[test]
+    fn a_stack_keeps_its_top_line_when_the_ocr_misses_words_of_the_bottom_one() {
+        // GTA VI at 1080p, Windows OCR, in the stacked reading's crop (389 px, from y 602): the bottom line
+        // "I know you'll get around it." read as "get around it.", its centre 100 px right of the long line
+        // above it (3 line heights and a pixel): the top line was dropped.
+        let b = |t: &str, x: u32, y: u32, w: u32, h: u32| Word { text: t.into(), rect: (x, y, w, h), line: 0 };
+        let ws = vec![
+            b("Oh,", 308, 306, 51, 28),
+            b("Jason,", 371, 306, 97, 28),
+            b("it'sjuytailittle", 481, 305, 221, 34),
+            b("favor", 714, 306, 82, 25),
+            b("for", 807, 306, 47, 25),
+            b("your", 867, 312, 67, 26),
+            b("fqvorite", 944, 306, 125, 33),
+            b("neighbor.", 1082, 306, 148, 32),
+            b("get", 738, 355, 54, 31),
+            b("around", 805, 354, 108, 25),
+            b("it.", 972, 350, 27, 29),
+        ];
+        assert_eq!(texts(&bottom_stack(&ws, 389.0)), "Oh, Jason, it'sjuytailittle favor for your fqvorite neighbor. get around it.");
+        // (a shop sign over the long line, inside its width: not a line of it — GTA VI's "COLLECTION", 2.3
+        // line heights over "Fucked up my chance at ORCA school. Failed the eye exam.", 136 px right of its centre)
+        let mut sign = vec![b("COLLECTION", 855, 406, 101, 20)];
+        for (t, x, w) in [("Fucked", 289, 113), ("up", 416, 38), ("my", 467, 45), ("chance", 524, 114), ("at", 650, 31), ("ORCA", 693, 96), ("school.", 800, 110), ("Failed", 923, 90), ("the", 1025, 53), ("eye", 1090, 56), ("exam.", 1158, 91)] {
+            sign.push(b(t, x, 462, w, 26));
+        }
+        assert_eq!(texts(&bottom_stack(&sign, 497.0)), "Fucked up my chance at ORCA school. Failed the eye exam.");
+        // (a short line off to one side above it is still left out)
+        let side = vec![b("Garage", 100, 306, 90, 25), b("menu", 200, 306, 60, 25), b("get", 738, 355, 54, 31), b("around", 805, 354, 108, 25), b("it.", 972, 350, 27, 29)];
+        assert_eq!(texts(&bottom_stack(&side, 389.0)), "get around it.");
+    }
+
+    #[test]
+    fn a_short_sound_at_the_bottom_is_the_stack_s_line_1() {
+        // "psh..." under a long line (Windows OCR, 1080p, crop 389 px from y 602): no vowel, so not words,
+        // and the line above it, too high to be line 1, was nothing: the whole stack went untranslated.
+        let b = |t: &str, x: u32, y: u32, w: u32, h: u32| Word { text: t.into(), rect: (x, y, w, h), line: 0 };
+        let mut ws: Vec<Word> = [("Something", 262, 171), ("you", 445, 56), ("may", 514, 64), ("not", 590, 53), ("know,", 655, 88), ("Andy", 754, 81), ("was", 845, 59), ("an", 915, 35), ("early", 963, 75), ("bad", 1050, 58), ("influence.", 1121, 154)]
+            .iter()
+            .map(|&(t, x, w)| b(t, x, 306, w, 28))
+            .collect();
+        ws.push(b("psh...", 731, 354, 75, 25));
+        assert_eq!(texts(&bottom_stack(&ws, 389.0)), "Something you may not know, Andy was an early bad influence. psh...");
     }
 
     #[test]

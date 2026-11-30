@@ -78,5 +78,7 @@
  "As a camera (Android's)": "به‌عنوان دوربین (از طریق Android)",
  "The app's USB video driver": "درایور ویدیوی USB برنامه",
  "Read the card": "خواندن کارت",
- "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "«خودکار» برای بیشتر گوشی‌ها مناسب است. اگر کارت به‌عنوان دوربین فهرست شده اما تصویری نشان نمی‌دهد، درایور USB برنامه را انتخاب کنید."
+ "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "«خودکار» برای بیشتر گوشی‌ها مناسب است. اگر کارت به‌عنوان دوربین فهرست شده اما تصویری نشان نمی‌دهد، درایور USB برنامه را انتخاب کنید.",
+ "The game's sound on the phone": "صدای بازی روی گوشی",
+ "Plays the card's sound on the phone's speaker or headphones. Android asks for the microphone permission for it: that's how an app hears a USB sound device. Off: the sound only goes out of the card's HDMI out.": "صدای کارت را از بلندگو یا هدفون گوشی پخش می‌کند. Android برای این کار اجازهٔ میکروفون را می‌خواهد: این‌گونه یک برنامه صدای یک دستگاه صوتی USB را می‌شنود. خاموش: صدا فقط از خروجی HDMI کارت بیرون می‌آید."
 }

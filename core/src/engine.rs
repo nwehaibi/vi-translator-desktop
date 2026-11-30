@@ -64,6 +64,146 @@ pub struct TranslationEvent {
     pub cached: bool,
     /// when the English line appeared on screen (Unix ms; 0 = unknown)
     pub at: u64,
+    /// Lines that keep their place (`LineSlots`): the slot of each of the block's parts, in the order
+    /// of its lines ("\n" between them in `segments`; one slot: the whole translation). Slot 0 is the
+    /// bottom of the translations above the game's lines, the next ones above it. Empty: drawn as one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub slots: Vec<u32>,
+    /// Which run of slots these are: a new one starts at slot 0 again (the lines before all gone).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub slot_run: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+// ------------------------------------------------------------------------------------- line slots
+//
+// "Above the game's text", the translation following the game's lines (GTA VI's subtitles, stacking up
+// from line 1): each line's translation keeps the place it first came in while its English is up. A line
+// added to the block goes on top of the translations up; one gone leaves its place empty, the others
+// staying where they are. Lines are known by their English (OCR's reading differences aside), never by
+// their row: the block's rows all move when a line comes or goes.
+
+/// How long a line gone from the block keeps its place for it to come back to (a reading that missed it
+/// for a moment).
+const SLOT_GRACE: Duration = Duration::from_millis(1500);
+
+struct SlotLine {
+    en: String,
+    gone: Option<Instant>,
+}
+
+/// Which slot each line of a block of stacked lines is drawn in (see above).
+#[derive(Default)]
+pub struct LineSlots {
+    /// by slot, bottom first: the line there (None: an empty place)
+    slots: Vec<Option<SlotLine>>,
+    /// goes up each time the slots start again from 0
+    run: u64,
+}
+
+/// The same line of the game's, read twice: alike, or one going on from the other (a speaker's line
+/// joined by the next, as one part). Compared in lower-case letters and digits.
+fn same_line(a: &str, b: &str) -> bool {
+    let norm = |t: &str| t.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let (a, b) = (norm(a), norm(b));
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if a == b || ocr::similar(&a, &b) {
+        return true;
+    }
+    let (short, long) = if a.chars().count() <= b.chars().count() { (&a, &b) } else { (&b, &a) };
+    let n = short.chars().count();
+    n >= 8 && ocr::similar(short, &long.chars().take(n).collect::<String>())
+}
+
+impl LineSlots {
+    /// The block's lines (`parts`, its English, top to bottom) as read now -> each one's slot, and the run.
+    pub fn assign(&mut self, parts: &[String], now: Instant) -> (Vec<u32>, u64) {
+        let held = |l: &SlotLine| l.gone.is_none_or(|g| now.saturating_duration_since(g) < SLOT_GRACE);
+        let mut taken = vec![false; self.slots.len()];
+        let mut out: Vec<Option<u32>> = vec![None; parts.len()];
+        // (the lines up first; a line gone a moment ago only for a part none of them is)
+        for pass in 0..2 {
+            for (i, p) in parts.iter().enumerate() {
+                if out[i].is_some() {
+                    continue;
+                }
+                let found = self.slots.iter().enumerate().position(|(k, l)| {
+                    !taken[k] && l.as_ref().is_some_and(|l| (if pass == 0 { l.gone.is_none() } else { held(l) }) && same_line(&l.en, p))
+                });
+                if let Some(k) = found {
+                    taken[k] = true;
+                    out[i] = Some(k as u32);
+                }
+            }
+        }
+        if self.run == 0 || out.iter().all(Option::is_none) {
+            // (none of the lines before is in this block: it starts again at the bottom)
+            self.slots.clear();
+            taken.clear();
+            self.run += 1;
+        }
+        // the lines before not in this block: gone (their place kept for a moment, then empty)
+        for (k, l) in self.slots.iter_mut().enumerate() {
+            if !taken[k] {
+                match l {
+                    Some(line) if line.gone.is_none() => line.gone = Some(now),
+                    Some(line) if !held(line) => *l = None,
+                    _ => {}
+                }
+            }
+        }
+        // (empty places at the top go: nothing above them to keep where it is)
+        while matches!(self.slots.last(), Some(None)) {
+            self.slots.pop();
+        }
+        for (i, p) in parts.iter().enumerate() {
+            match out[i] {
+                // (its latest reading: a line joined by the next is compared as it reads now)
+                Some(k) => self.slots[k as usize] = Some(SlotLine { en: p.clone(), gone: None }),
+                None => {
+                    // a new line: on top of the ones up
+                    self.slots.push(Some(SlotLine { en: p.clone(), gone: None }));
+                    out[i] = Some(self.slots.len() as u32 - 1);
+                }
+            }
+        }
+        (out.into_iter().map(|k| k.unwrap_or(0)).collect(), self.run)
+    }
+    /// Nothing up any more: the next lines start at the bottom.
+    pub fn clear(&mut self) {
+        self.slots.clear();
+    }
+}
+
+/// A translation's parts, split where a "\n" segment stands alone between them (as the translating
+/// joins a block's parts).
+fn split_parts(segs: &Segments) -> Vec<String> {
+    let mut out = vec![String::new()];
+    for (t, c) in segs {
+        if t == "\n" && c.is_none() {
+            out.push(String::new());
+        } else {
+            out.last_mut().unwrap().push_str(t);
+        }
+    }
+    out
+}
+
+/// The slots of a block's translation (see LineSlots): one for each of its parts when its English and
+/// its translation have as many parts, else one for all of it.
+fn slots_for(keeper: &mut LineSlots, ev: &TranslationEvent, now: Instant) -> (Vec<u32>, u64) {
+    let en = split_parts(&ev.en_segments);
+    let ar = split_parts(&ev.segments);
+    if en.len() > 1 && en.len() == ar.len() {
+        keeper.assign(&en, now)
+    } else {
+        keeper.assign(std::slice::from_ref(&ev.en), now)
+    }
 }
 
 // ------------------------------------------------------------------------------------- size lock
@@ -328,7 +468,8 @@ const MAX_LAG: Duration = Duration::from_secs(3);
 enum PMsg {
     /// A translation is ready to show.
     /// `now`: it replaces the area's translation at once (stacked lines: see Presenter::ready_now).
-    Ready { seq: u64, en_start: Instant, ev: TranslationEvent, now: bool },
+    /// `keep`: its lines keep their places (LineSlots: the translation follows the game's lines).
+    Ready { seq: u64, en_start: Instant, ev: TranslationEvent, now: bool, keep: bool },
     /// The English line with this seq left the screen at `at` (gone, or replaced by the next line).
     Ended { area: String, seq: u64, at: Instant },
     /// A full-screen page took over (or the language changed): hide every area now, and drop the
@@ -519,7 +660,8 @@ fn set_cover(sink: &dyn Sink, live: &Live, area: &str, cover: Option<serde_json:
 
 fn present_loop(sink: Arc<dyn Sink>, rx: mpsc::Receiver<PMsg>, live: Arc<Live>) {
     let mut p = Presenter { follow: true, ..Presenter::default() };
-    let mut events: HashMap<(String, u64), TranslationEvent> = HashMap::new();
+    let mut events: HashMap<(String, u64), (TranslationEvent, bool)> = HashMap::new();
+    let mut keepers: HashMap<String, LineSlots> = HashMap::new();
     // fork: what each area shows now and since when (only for the measurement log)
     let mut fork_up: HashMap<String, (u64, Instant)> = HashMap::new();
     loop {
@@ -533,7 +675,7 @@ fn present_loop(sink: Arc<dyn Sink>, rx: mpsc::Receiver<PMsg>, live: Arc<Live>) 
         let mut acts = Vec::new();
         for m in msgs {
             match m {
-                PMsg::Ready { seq, en_start, ev, now } => {
+                PMsg::Ready { seq, en_start, ev, now, keep } => {
                     if if now { p.ready_now(&ev.area, seq, en_start) } else { p.ready(&ev.area, seq, en_start) } {
                         // fork: a translation still waiting to go up, replaced by this newer one (measurement log)
                         if crate::fork::linelog::on() {
@@ -542,7 +684,7 @@ fn present_loop(sink: Arc<dyn Sink>, rx: mpsc::Receiver<PMsg>, live: Arc<Live>) 
                             }
                         }
                         events.retain(|(a, _), _| *a != ev.area); // keep only the newest waiting line
-                        events.insert((ev.area.clone(), seq), ev);
+                        events.insert((ev.area.clone(), seq), (ev, keep));
                     } else if crate::fork::linelog::on() {
                         // fork: turned down: everything up was cleared (a page took over) after its line was read
                         crate::fork::linelog::emit("dropped", serde_json::json!({ "area": ev.area, "seq": seq, "reason": "cleared" }));
@@ -563,7 +705,13 @@ fn present_loop(sink: Arc<dyn Sink>, rx: mpsc::Receiver<PMsg>, live: Arc<Live>) 
         for act in acts {
             match act {
                 Act::Show { area, seq } => {
-                    if let Some(ev) = events.remove(&(area.clone(), seq)) {
+                    if let Some((mut ev, keep)) = events.remove(&(area.clone(), seq)) {
+                        // (its lines in the places they came in: see LineSlots)
+                        if keep {
+                            (ev.slots, ev.slot_run) = slots_for(keepers.entry(area.clone()).or_default(), &ev, Instant::now());
+                        } else {
+                            keepers.remove(&area);
+                        }
                         // fork: measurement log (`late`: its English had gone before its translation went up)
                         if crate::fork::linelog::on() {
                             let now = Instant::now();
@@ -589,13 +737,16 @@ fn present_loop(sink: Arc<dyn Sink>, rx: mpsc::Receiver<PMsg>, live: Arc<Live>) 
                     }
                 }
                 Act::Hide { area } => {
+                    if let Some(k) = keepers.get_mut(&area) {
+                        k.clear();
+                    }
                     // fork: measurement log
                     if let Some((seq, since)) = fork_up.remove(&area).filter(|_| crate::fork::linelog::on()) {
                         crate::fork::linelog::emit("hidden", serde_json::json!({ "area": area, "seq": seq, "shown_ms": since.elapsed().as_millis() as u64 }));
                     }
                     live.on_screen.lock().unwrap().remove(&area);
                     live.shown.lock().unwrap().remove(&area);
-                    let ev = TranslationEvent { area, en: String::new(), en_segments: Vec::new(), segments: Vec::new(), stats: String::new(), error: None, line_h: 0.0, text_box: None, game_box: None, cached: false, at: 0 };
+                    let ev = TranslationEvent { area, en: String::new(), en_segments: Vec::new(), segments: Vec::new(), stats: String::new(), error: None, line_h: 0.0, text_box: None, game_box: None, cached: false, at: 0, slots: Vec::new(), slot_run: 0 };
                     sink.emit("translation", serde_json::to_value(&ev).unwrap_or_default());
                 }
             }
@@ -1821,7 +1972,7 @@ impl Reader {
                 let own_read = matches!((&frame, &ocr_now), (Some(_), Some(_)));
                 let grown;
                 let area = if stacks && own_read {
-                    grown = crate::config::stack_grown(area_cfg);
+                    grown = crate::config::stack_grown(area_cfg, c.tall_stacks());
                     &grown
                 } else {
                     area_cfg
@@ -1878,12 +2029,25 @@ impl Reader {
                     let moving = ocr::stack_moving(&words, cr.h as f64);
                     let all = std::mem::take(&mut words);
                     words = ocr::bottom_stack(&all, cr.h as f64);
-                    // fork: measurement log: text in the area, but no line where line 1 is
+                    let lifted = if words.is_empty() { ocr::lifted_stack(&all, cr.h as f64) } else { Vec::new() };
+                    if words.is_empty() && (moving || !lifted.is_empty()) {
+                        // the block a place up: lines sliding up (what's up is what was on screen: it stays,
+                        // 400 ms at most), or GTA VI's box keeping an empty line under a new line, which stays
+                        // up: new text is read at once, and what's still up after the 400 ms too
+                        let shown = |t: &str| {
+                            let squash = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+                            let t = squash(t);
+                            !t.is_empty() && squash(&st.current).contains(&t)
+                        };
+                        let recent = st.last_seen.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_millis(400));
+                        if !st.current.is_empty() && recent && (lifted.is_empty() || shown(&ocr::clean(&lifted))) {
+                            continue;
+                        }
+                        words = lifted;
+                    }
+                    // fork: measurement log: text in the area, but no line where line 1 is (nor a block a place up)
                     if fork_on && words.is_empty() && !moving {
                         crate::fork::linelog::filtered(&area.id, "no_bottom_line", &ocr::clean(&all));
-                    }
-                    if words.is_empty() && moving && !st.current.is_empty() && st.last_seen.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_millis(400)) {
-                        continue;
                     }
                     text = ocr::clean(&words);
                     let n = words.iter().map(|w| w.line + 1).max().unwrap_or(0);
@@ -2011,7 +2175,7 @@ impl Reader {
                         // (and the lines that stack up, for the translations that ride above them, at once)
                         let fx = c.fx(&area.id);
                         // (an area placed under the game's box keeps that place with this look: no black box)
-                        let tell = if c.cover_look() { fx.cover_early && area.placement != "under_text" } else { stacks && fx.rides(&area.id) };
+                        let tell = if c.cover_look() { fx.cover_early && area.placement != "under_text" } else { stacks && c.rides(&area.id) };
                         // (with the black box over the English: only when its translation is at hand, the
                         // memory knowing it, each of its lines: a line the translator takes half a second for
                         // left an empty black box up meanwhile; its English shows until its translation comes)
@@ -2475,6 +2639,8 @@ fn translate_loop(ctx: Context, latest: Arc<Mutex<HashMap<String, u64>>>, jobs: 
                 game_box: job.game_box,
                 cached: hit,
                 at: unix_ms(en_start),
+                slots: Vec::new(),
+                slot_run: 0,
             },
             Err(e) => TranslationEvent {
                 area: job.area,
@@ -2488,6 +2654,8 @@ fn translate_loop(ctx: Context, latest: Arc<Mutex<HashMap<String, u64>>>, jobs: 
                 game_box: job.game_box,
                 cached: false,
                 at: unix_ms(en_start),
+                slots: Vec::new(),
+                slot_run: 0,
             },
         };
         if ev.area == SCREEN_REASON && ev.error.is_none() {
@@ -2499,7 +2667,9 @@ fn translate_loop(ctx: Context, latest: Arc<Mutex<HashMap<String, u64>>>, jobs: 
         } else {
             // (stacked lines: the new block replaces the one up at once)
             let now = c.fx(&ev.area).stacks(&ev.area);
-            let _ = present.send(PMsg::Ready { seq, en_start, ev, now });
+            // (riding above the stacked lines, following them: each line keeps its place)
+            let keep = now && c.rides(&ev.area);
+            let _ = present.send(PMsg::Ready { seq, en_start, ev, now, keep });
         }
     }
 }
@@ -2998,5 +3168,119 @@ mod localize_screen_tests {
         localize_screen(&mut l, &cache, &known, &mut |en: &str| asked.push(en.to_string()));
         assert_eq!(l.cards[0].title_ar, "GAME HORDE");
         assert!(asked.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod line_slot_tests {
+    use super::*;
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+    fn lines(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+    const A: &str = "Lucia: Get in the car, now.";
+    const B: &str = "Jason: Okay, okay, I'm coming.";
+    const C: &str = "Lucia: Drive to the motel.";
+
+    #[test]
+    fn a_line_alone_is_at_the_bottom() {
+        let mut k = LineSlots::default();
+        let (slots, run) = k.assign(&lines(&[A]), Instant::now());
+        assert_eq!((slots, run), (vec![0], 1));
+    }
+
+    #[test]
+    fn a_line_added_below_goes_on_top_and_the_first_stays() {
+        let t = Instant::now();
+        let mut k = LineSlots::default();
+        k.assign(&lines(&[A]), t);
+        // B comes under A in the game (A slides up): A keeps slot 0, B's translation above it
+        let (slots, run) = k.assign(&lines(&[A, B]), t + ms(2000));
+        assert_eq!((slots, run), (vec![0, 1], 1));
+        // and the next one above those
+        assert_eq!(k.assign(&lines(&[A, B, C]), t + ms(4000)).0, vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn the_first_gone_leaves_the_next_where_it_is() {
+        let t = Instant::now();
+        let mut k = LineSlots::default();
+        k.assign(&lines(&[A]), t);
+        k.assign(&lines(&[A, B]), t + ms(2000));
+        // A leaves the top: B stays in slot 1, slot 0 empty under it
+        assert_eq!(k.assign(&lines(&[B]), t + ms(4000)), (vec![1], 1));
+        // long after, still there; a new line goes on top of it
+        assert_eq!(k.assign(&lines(&[B]), t + ms(9000)), (vec![1], 1));
+        assert_eq!(k.assign(&lines(&[B, C]), t + ms(9500)), (vec![1, 2], 1));
+        // B gone too: C where it was
+        assert_eq!(k.assign(&lines(&[C]), t + ms(11000)), (vec![2], 1));
+    }
+
+    #[test]
+    fn a_line_missed_for_a_moment_comes_back_to_its_place() {
+        let t = Instant::now();
+        let mut k = LineSlots::default();
+        k.assign(&lines(&[A, B]), t);
+        // A read badly, then not at all for a frame, then again: always slot 0, B always slot 1
+        assert_eq!(k.assign(&lines(&["Lucia: Get in the car. now", B]), t + ms(100)).0, vec![0, 1]);
+        assert_eq!(k.assign(&lines(&[B]), t + ms(200)).0, vec![1]);
+        assert_eq!(k.assign(&lines(&[A, "Jason: 0kay, okay, I'm comimg."]), t + ms(400)), (vec![0, 1], 1));
+        // the top line missed for a moment: a new line doesn't take its place, and it comes back to it
+        assert_eq!(k.assign(&lines(&[A]), t + ms(500)).0, vec![0]);
+        assert_eq!(k.assign(&lines(&[A, C]), t + ms(600)).0, vec![0, 2]);
+        assert_eq!(k.assign(&lines(&[A, B, C]), t + ms(700)).0, vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn a_line_gone_for_good_frees_its_place_on_top() {
+        let t = Instant::now();
+        let mut k = LineSlots::default();
+        k.assign(&lines(&[A, B]), t);
+        k.assign(&lines(&[A]), t + ms(100));
+        // B gone longer than a misreading: the next line takes the place above A again
+        k.assign(&lines(&[A]), t + ms(2000));
+        assert_eq!(k.assign(&lines(&[A, C]), t + ms(2100)).0, vec![0, 1]);
+    }
+
+    #[test]
+    fn a_block_of_new_lines_starts_again_at_the_bottom() {
+        let t = Instant::now();
+        let mut k = LineSlots::default();
+        k.assign(&lines(&[A]), t);
+        k.assign(&lines(&[A, B]), t + ms(1000));
+        // the next line replaced them all (or the area was cleared): from slot 0, a new run
+        assert_eq!(k.assign(&lines(&[C]), t + ms(2000)), (vec![0], 2));
+        k.clear();
+        assert_eq!(k.assign(&lines(&[A]), t + ms(5000)).0, vec![0]);
+    }
+
+    #[test]
+    fn a_line_joined_by_the_next_keeps_its_place() {
+        let t = Instant::now();
+        let mut k = LineSlots::default();
+        k.assign(&lines(&[A]), t);
+        // (the same speaker going on: one part, read as A and more)
+        assert_eq!(k.assign(&lines(&["Lucia: Get in the car, now. Hurry up!"]), t + ms(1500)), (vec![0], 1));
+    }
+
+    #[test]
+    fn a_translation_in_parts_has_a_slot_for_each() {
+        let t = Instant::now();
+        let mut k = LineSlots::default();
+        let ev = |en: Segments, ar: Segments| TranslationEvent {
+            area: "subtitles".into(), en: String::new(), en_segments: en, segments: ar, stats: String::new(), error: None,
+            line_h: 0.0, text_box: None, game_box: None, cached: false, at: 0, slots: Vec::new(), slot_run: 0,
+        };
+        let s = |t: &str| (t.to_string(), None);
+        let one = ev(vec![s(A)], vec![s("اركبي السيارة")]);
+        assert_eq!(slots_for(&mut k, &TranslationEvent { en: A.into(), ..one }, t).0, vec![0]);
+        let two = ev(vec![s(A), s("\n"), s(B)], vec![s("اركبي السيارة"), s("\n"), ("حسنًا".into(), Some("dim".into()))]);
+        assert_eq!(slots_for(&mut k, &two, t + ms(1000)).0, vec![0, 1]);
+        // (parts that don't pair up: one slot for all of it)
+        let odd = ev(vec![s(A), s("\n"), s(B)], vec![s("اركبي السيارة حسنًا")]);
+        assert_eq!(slots_for(&mut k, &TranslationEvent { en: format!("{A} {B}"), ..odd }, t + ms(2000)).0.len(), 1);
     }
 }

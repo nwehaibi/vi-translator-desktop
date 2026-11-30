@@ -1483,6 +1483,24 @@ mod built_in_tests {
     }
 
     #[test]
+    fn the_story_lists_rows_are_all_missions() {
+        // the map index's STORY list (i7asin's report): "Watch the Real Dimez" (the selected row), "Speak with
+        // Evelyn" and "Mentor Yago" were dropped as places' names (their first word no task verb), left in English
+        let p = Pages::load(built_in("gta6").expect("carried")).expect("loads");
+        for en in ["Watch the Real Dimez", "Speak with Evelyn", "Mentor Yago", "Steal the Zorrusso for Randy", "Meet Brett"] {
+            assert!(p.probe(&format!("!indexPlaceRow('STORY', {en:?})")), "STORY: {en}");
+            assert!(p.probe(&format!("!indexPlaceRow(null, {en:?})")), "a task by its verb: {en}");
+        }
+        // other sections' places stay the game's own ("Dunk's Trailer", "Moses"); headings in capitals are no rows
+        for en in ["Dunk's Trailer", "Moses", "Pawn & Gun - Port Gellhorn"] {
+            assert!(p.probe(&format!("indexPlaceRow('ROBBERIES', {en:?})")), "{en}");
+        }
+        assert!(p.probe("!indexPlaceRow('ROBBERIES', 'DROP-OFFS - GOODS')"));
+        // the section told from the title as read, with a slip
+        assert!(p.probe("indexTitle('ST0RY') === 'STORY'"));
+    }
+
+    #[test]
     fn a_box_over_the_fog_keeps_its_own_edges() {
         // the map's dark fog right of the box, out to the screen's side: the box's own right edge, not the fog's
         // (it was taken for the box's, a twin twice as wide), and its whole height with fog on both sides

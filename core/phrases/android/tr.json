@@ -56,5 +56,7 @@
  "As a camera (Android's)": "Kamera olarak (Android'in)",
  "The app's USB video driver": "Uygulamanın USB video sürücüsü",
  "Read the card": "Kartı oku",
- "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "Çoğu telefon için Otomatik doğru seçimdir. Kart kamera olarak listeleniyor ama görüntü göstermiyorsa uygulamanın USB sürücüsünü seç."
+ "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "Çoğu telefon için Otomatik doğru seçimdir. Kart kamera olarak listeleniyor ama görüntü göstermiyorsa uygulamanın USB sürücüsünü seç.",
+ "The game's sound on the phone": "Oyunun sesi telefonda",
+ "Plays the card's sound on the phone's speaker or headphones. Android asks for the microphone permission for it: that's how an app hears a USB sound device. Off: the sound only goes out of the card's HDMI out.": "Kartın sesini telefonun hoparlöründen veya kulaklığından çalar. Android bunun için mikrofon iznini ister: bir uygulama USB ses aygıtını böyle duyar. Kapalı: ses yalnızca kartın HDMI çıkışından gelir."
 }

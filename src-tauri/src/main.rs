@@ -241,10 +241,15 @@ fn list_langs() -> Vec<langs::Lang> {
     langs::LANGS.to_vec()
 }
 
-/// This build's version (from the release tag).
+/// The version the app shows: the release's (the release workflow sets VIT_RELEASE when it builds
+/// from a tag), else "dev" for a development build.
+fn shown_version() -> &'static str {
+    if option_env!("VIT_RELEASE").is_some() { env!("CARGO_PKG_VERSION") } else { "dev" }
+}
+
 #[tauri::command]
 fn app_version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
+    shown_version()
 }
 
 /// A development build (`cargo tauri dev`, debug): the Show on tab shows the tools for developing
@@ -1312,7 +1317,7 @@ fn read_lines(dir: &str, area_id: &str) -> anyhow::Result<()> {
     let cfg = Config::load(&config_path());
     let area_cfg = cfg.areas.iter().find(|a| a.id == area_id).cloned().ok_or_else(|| anyhow::anyhow!("no area {area_id}"))?;
     let stacks = cfg.fx(area_id).stacks(area_id);
-    let area = if stacks { config::stack_grown(&area_cfg) } else { area_cfg.clone() };
+    let area = if stacks { config::stack_grown(&area_cfg, cfg.tall_stacks()) } else { area_cfg.clone() };
     Ocr::init_thread();
     let ocr = Ocr::new()?;
     let mut files: Vec<_> = std::fs::read_dir(dir)?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "png" || x == "jpg") && !p.to_string_lossy().ends_with("_overlay.png")).collect();
@@ -1349,7 +1354,12 @@ fn read_lines(dir: &str, area_id: &str) -> anyhow::Result<()> {
             println!("   y {mid:4} h {hh:3}  {}", ws.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" "));
         }
         if stacks && !words.is_empty() {
-            words = ocr::bottom_stack(&words, crop.h as f64);
+            // (and a block a place up, read as if line 1 were there: see ocr::lifted_stack)
+            let all = std::mem::take(&mut words);
+            words = ocr::bottom_stack(&all, crop.h as f64);
+            if words.is_empty() {
+                words = ocr::lifted_stack(&all, crop.h as f64);
+            }
         }
         // (as the reading does: the box where it was found last, for 15 s (the frames' times), and then
         // only for the same instruction or one of two lines or more)
@@ -1947,7 +1957,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![app_version, dev_build, dev_report, has_offline, memory_line, memory_probe, get_phone, update_status, install_update, lan_info, open_lan_page, find_tvs, connect_tv, list_tvs, set_tv_on, remove_tv, list_langs, list_sources, window_still, find_picture, vcam_status, sound_inputs, sound_status, set_snap_hotkey, back_to_game, get_config, save_config, page_options, settings_schema, list_windows, list_screens, list_fonts, get_screen, frame_saver_status, open_frames_folder, save_preview, open_previews_folder, take_snapshot, save_snapshot_render, open_snapshots_folder, perf_status, memory_status, memory_clear, open_xbox, ps5_status, ps5_sign_in, ps5_browser_sign_in, ps5_login_url, ps5_sign_in_address, ps5_set_account, ps5_wake, ps5_set_sound, ps5_sign_out, ps5_find, ps5_link, ps5_forget, ps5_login_pin, xbox_status, xbox_sign_in, xbox_cancel_sign_in, xbox_open_link, xbox_sign_out, xbox_consoles, xbox_choose, xbox_forget_console, xbox_set_sound, xbox_set_controllers, fork_cmds::fork_settings_get, fork_cmds::fork_settings_set, fork_cmds::fork_open_log_folder, fork_cmds::fork_open_update_page, fork_picture::fork_picture_status, fork_picture::fork_picture_set, fork_picture::fork_picture_check])
         .setup(move |app| {
             if let Some(w) = app.get_webview_window("main") {
-                let _ = w.set_title(&format!("VI Translator {}", env!("CARGO_PKG_VERSION")));
+                let _ = w.set_title(&format!("VI Translator {}", shown_version()));
             }
             {
                 // the snapshot's keyboard shortcut, if one is set

@@ -67,5 +67,7 @@
  "As a camera (Android's)": "Jako kamera (přes Android)",
  "The app's USB video driver": "Ovladač videa USB aplikace",
  "Read the card": "Číst kartu",
- "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "Automaticky vyhovuje většině telefonů. Ovladač USB aplikace zvolte, pokud je karta uvedena jako kamera, ale nezobrazuje žádný obraz."
+ "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "Automaticky vyhovuje většině telefonů. Ovladač USB aplikace zvolte, pokud je karta uvedena jako kamera, ale nezobrazuje žádný obraz.",
+ "The game's sound on the phone": "Zvuk hry v telefonu",
+ "Plays the card's sound on the phone's speaker or headphones. Android asks for the microphone permission for it: that's how an app hears a USB sound device. Off: the sound only goes out of the card's HDMI out.": "Přehrává zvuk karty z reproduktoru nebo sluchátek telefonu. Android k tomu žádá o oprávnění k mikrofonu: tak aplikace slyší zvukové zařízení USB. Vypnuto: zvuk jde jen z výstupu HDMI karty."
 }

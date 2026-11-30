@@ -64,5 +64,7 @@
  "As a camera (Android's)": "เป็นกล้อง (ของ Android)",
  "The app's USB video driver": "ไดรเวอร์วิดีโอ USB ของแอป",
  "Read the card": "อ่านการ์ด",
- "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "อัตโนมัติเหมาะกับโทรศัพท์ส่วนใหญ่ เลือกไดรเวอร์ USB ของแอปถ้าการ์ดแสดงเป็นกล้องแต่ไม่มีภาพ"
+ "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "อัตโนมัติเหมาะกับโทรศัพท์ส่วนใหญ่ เลือกไดรเวอร์ USB ของแอปถ้าการ์ดแสดงเป็นกล้องแต่ไม่มีภาพ",
+ "The game's sound on the phone": "เสียงเกมบนโทรศัพท์",
+ "Plays the card's sound on the phone's speaker or headphones. Android asks for the microphone permission for it: that's how an app hears a USB sound device. Off: the sound only goes out of the card's HDMI out.": "เล่นเสียงจากการ์ดผ่านลำโพงหรือหูฟังของโทรศัพท์ Android จะขอสิทธิ์ไมโครโฟนสำหรับสิ่งนี้ เพราะเป็นวิธีที่แอปได้ยินอุปกรณ์เสียง USB ปิด: เสียงออกทาง HDMI out ของการ์ดเท่านั้น"
 }

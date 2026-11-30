@@ -82,5 +82,7 @@
  "As a camera (Android's)": "カメラとして（Android 経由）",
  "The app's USB video driver": "アプリの USB ビデオドライバー",
  "Read the card": "ボードを読み取る",
- "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "ほとんどのスマホでは「自動」で問題ありません。ボードがカメラとして表示されるのに映像が映らない場合は、アプリの USB ドライバーを選んでください。"
+ "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "ほとんどのスマホでは「自動」で問題ありません。ボードがカメラとして表示されるのに映像が映らない場合は、アプリの USB ドライバーを選んでください。",
+ "The game's sound on the phone": "ゲームの音をスマホで再生",
+ "Plays the card's sound on the phone's speaker or headphones. Android asks for the microphone permission for it: that's how an app hears a USB sound device. Off: the sound only goes out of the card's HDMI out.": "キャプチャーボードの音をスマホのスピーカーやヘッドホンで再生します。そのためにAndroidはマイクの許可を求めます（アプリがUSBオーディオ機器を聞くための仕組みです）。オフ：音はボードのHDMI出力からのみ出ます。"
 }

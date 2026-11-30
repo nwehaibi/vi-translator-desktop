@@ -64,5 +64,7 @@
  "As a camera (Android's)": "Drept cameră (prin Android)",
  "The app's USB video driver": "Driverul video USB al aplicației",
  "Read the card": "Citește placa",
- "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "Automat este potrivit pentru majoritatea telefoanelor. Alegeți driverul USB al aplicației dacă placa apare drept cameră, dar nu afișează nicio imagine."
+ "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "Automat este potrivit pentru majoritatea telefoanelor. Alegeți driverul USB al aplicației dacă placa apare drept cameră, dar nu afișează nicio imagine.",
+ "The game's sound on the phone": "Sunetul jocului pe telefon",
+ "Plays the card's sound on the phone's speaker or headphones. Android asks for the microphone permission for it: that's how an app hears a USB sound device. Off: the sound only goes out of the card's HDMI out.": "Redă sunetul plăcii în difuzorul sau căștile telefonului. Android cere pentru asta permisiunea pentru microfon: așa aude o aplicație un dispozitiv de sunet USB. Dezactivat: sunetul iese doar prin ieșirea HDMI a plăcii."
 }

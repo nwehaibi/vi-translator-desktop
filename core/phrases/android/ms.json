@@ -56,5 +56,7 @@
  "As a camera (Android's)": "Sebagai kamera (melalui Android)",
  "The app's USB video driver": "Pemacu video USB aplikasi",
  "Read the card": "Baca kad",
- "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "Automatik sesuai untuk kebanyakan telefon. Pilih pemacu USB aplikasi jika kad disenaraikan sebagai kamera tetapi tidak menunjukkan gambar."
+ "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "Automatik sesuai untuk kebanyakan telefon. Pilih pemacu USB aplikasi jika kad disenaraikan sebagai kamera tetapi tidak menunjukkan gambar.",
+ "The game's sound on the phone": "Bunyi permainan pada telefon",
+ "Plays the card's sound on the phone's speaker or headphones. Android asks for the microphone permission for it: that's how an app hears a USB sound device. Off: the sound only goes out of the card's HDMI out.": "Memainkan bunyi kad pada pembesar suara atau fon kepala telefon. Android meminta kebenaran mikrofon untuknya: begitulah aplikasi mendengar peranti bunyi USB. Mati: bunyi hanya keluar dari HDMI out kad."
 }

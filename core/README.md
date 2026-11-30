@@ -26,6 +26,7 @@ The crates, and the shared files:
 | `psn/` — `vi-translator-psn` | PS5 Remote Play around chiaki-ng: the PSN sign-in for the account ID, the linked PS5's keys, the Link Device PIN, why linking failed. chiaki-ng itself is each app's own build | the desktop app, `ffi` |
 | `ffi/` — `vi-translator-ffi` | the phone API through [UniFFI](https://mozilla.github.io/uniffi-rs) 0.32 (Kotlin, Swift); builds `libvi_translator_ffi.so` / `.a` | the phone apps |
 | `web/` | the TV page, the "Live translations" page, their scripts, fonts and interface translations (`i18n/`) | served by the core (`tv_server`); the desktop copies them into its window's files when it builds |
+| `web/legacy/` | the TV page made for old TV browsers (LG webOS 3 and 4), by `tools/legacy-tv-page` (`npm ci && npm run build` there after changing `web/tv.html` or `web/common.js`; a test fails until it's done) | served by the core to a browser older than Chromium 68 |
 | `pages/`, `game-icons/` | the game pages script and the button icons | the core |
 | `phrases/` | the phone apps' interface phrases (`phone/`, and each app's own: `android/`, `ios/`), keyed by the English phrase as `web/i18n/` | the core (`ui_phrases`) |
 

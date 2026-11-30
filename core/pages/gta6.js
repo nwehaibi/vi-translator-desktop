@@ -1,4 +1,4 @@
-// pages-version: 13
+// pages-version: 14
 // requires-app: 1.0.0
 // Grand Theft Auto VI: the game's own pages the app translates (see src/pagescript.rs for the API).
 // The pages' switch names and descriptions in the app's other interface languages (English and Arabic are with each).
@@ -6808,8 +6808,11 @@ function mapIndexOpen(f) {
 // A place's name stays in English, as the game writes it (on signs, in the world, in other menus); a task's name ("Search
 // for the Skunk Ape", "Collect Chemicals for Kyle") is translated: told by its first word, a verb (not one starting a name,
 // "Pawn & Gun - Port Gellhorn").
-const TASK_VERBS = /^(move|search|collect|catch|pawn|check|meditate|steal|fence|find|meet|deliver|visit|go|help|get|buy|sell|win|complete|explore|take|rob|hunt|race|follow|pick|drive|escape|investigate|talk|return|bring|survive|destroy|protect|track|photograph|learn|start|play|finish|recover|retrieve|kill|chase|stop|break|grab|smash|hold)\b(?!\s*[&\-–])/i;
+const TASK_VERBS = /^(move|search|collect|catch|pawn|check|meditate|steal|fence|find|meet|deliver|visit|go|help|get|buy|sell|win|complete|explore|take|rob|hunt|race|follow|pick|drive|escape|investigate|talk|return|bring|survive|destroy|protect|track|photograph|learn|start|play|finish|recover|retrieve|kill|chase|stop|break|grab|smash|hold|watch|speak|mentor|ask|call|see|attend|assist|train|teach|join|tail|spy|scout|repair|tow|transport|escort|plant|wait|dance|lose|evade|shoot|defend|swim|tell|warn|confront|rescue|celebrate)\b(?!\s*[&\-–])/i;
 const isPlaceName = (en) => !TASK_VERBS.test(String(en).trim());
+/** Whether the index's row is the game's own place name, left as it is: never in STORY, whose rows are all missions
+ *  ("Watch the Real Dimez", "Mentor Yago"); elsewhere told by the row's first word. */
+const indexPlaceRow = (section, en) => section !== "STORY" && !isCaps(en) && isPlaceName(en);
 
 // the index's sections, its title one of them (by the filters' column on its left)
 const INDEX_TITLES = ["PERSONAL", "STORY", "ROBBERIES", "ACTIVITIES", "EXPLORATION", "VEHICLES", "AMMU-NATIONS", "STYLE", "FOOD & DRINK"];
@@ -6869,7 +6872,8 @@ function readMapIndex(f) {
     if (ar) Object.assign(m, { ar, fixed: true });
   }
   // a place's name: the game's own row left as it is (not covered, not translated)
-  for (let i = menu.length - 1; i >= 0; i--) if (!menu[i].ar && !isCaps(menu[i].en) && isPlaceName(menu[i].en)) menu.splice(i, 1);
+  const section = title.map((b) => indexTitle(b.en)).find(Boolean) || null;
+  for (let i = menu.length - 1; i >= 0; i--) if (!menu[i].ar && indexPlaceRow(section, menu[i].en)) menu.splice(i, 1);
   for (const m of menu) {
     if (bar && Math.abs((m.mid || 0) - (bar.y + bar.h / 2)) < bar.h * 0.35) m.rect = Object.assign({}, m.rect, { y: bar.y / f.h, h: bar.h / f.h });
   }

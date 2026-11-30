@@ -68,5 +68,7 @@
  "As a camera (Android's)": "கேமராவாக (Android வழியாக)",
  "The app's USB video driver": "செயலியின் USB வீடியோ டிரைவர்",
  "Read the card": "கார்டைப் படி",
- "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "பெரும்பாலான போன்களுக்குத் தானியங்கு சரியானது. கார்டு கேமராவாகப் பட்டியலிடப்பட்டும் படம் காட்டவில்லை என்றால், செயலியின் USB டிரைவரைத் தேர்ந்தெடுக்கவும்."
+ "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "பெரும்பாலான போன்களுக்குத் தானியங்கு சரியானது. கார்டு கேமராவாகப் பட்டியலிடப்பட்டும் படம் காட்டவில்லை என்றால், செயலியின் USB டிரைவரைத் தேர்ந்தெடுக்கவும்.",
+ "The game's sound on the phone": "ஃபோனில் கேமின் ஒலி",
+ "Plays the card's sound on the phone's speaker or headphones. Android asks for the microphone permission for it: that's how an app hears a USB sound device. Off: the sound only goes out of the card's HDMI out.": "கார்டின் ஒலியை ஃபோனின் ஸ்பீக்கரில் அல்லது ஹெட்ஃபோனில் இயக்குகிறது. இதற்கு Android மைக்ரோஃபோன் அனுமதியைக் கேட்கிறது: இப்படித்தான் ஒரு ஆப் USB ஒலிச் சாதனத்தைக் கேட்கிறது. முடக்கம்: ஒலி கார்டின் HDMI அவுட்டிலிருந்து மட்டுமே வரும்."
 }

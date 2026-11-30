@@ -58,5 +58,7 @@
  "As a camera (Android's)": "Dưới dạng camera (của Android)",
  "The app's USB video driver": "Driver video USB của ứng dụng",
  "Read the card": "Đọc card",
- "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "Tự động phù hợp với hầu hết điện thoại. Hãy chọn driver USB của ứng dụng nếu card hiện là camera nhưng không có hình."
+ "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "Tự động phù hợp với hầu hết điện thoại. Hãy chọn driver USB của ứng dụng nếu card hiện là camera nhưng không có hình.",
+ "The game's sound on the phone": "Âm thanh trò chơi trên điện thoại",
+ "Plays the card's sound on the phone's speaker or headphones. Android asks for the microphone permission for it: that's how an app hears a USB sound device. Off: the sound only goes out of the card's HDMI out.": "Phát âm thanh của card qua loa hoặc tai nghe của điện thoại. Android sẽ xin quyền micrô cho việc này: đó là cách ứng dụng nghe được thiết bị âm thanh USB. Tắt: âm thanh chỉ ra từ cổng HDMI out của card."
 }

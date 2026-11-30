@@ -117,6 +117,10 @@ pub fn overlay_state(cfg: &Mutex<crate::config::Config>, live: &Live) -> serde_j
         "area_fx": area_fx,
         "screen": live.screen.lock().unwrap().clone(),
         "reason": live.screen_reason.lock().unwrap().clone(),
+        // this app serves the TV page to old TV browsers too (web/legacy/): an LG webOS 3 or 4 TV
+        // app shows the translations only when it says so (an older app gives such a TV a page it
+        // can't run)
+        "legacy_page": true,
     })
 }
 
@@ -152,7 +156,7 @@ mod tests {
         let v = overlay_state(&c, &live);
         let text = v.to_string();
         assert!(!text.contains("secret-"), "{text}");
-        for key in ["areas", "style", "shown", "screen", "overlays", "lang"] {
+        for key in ["areas", "style", "shown", "screen", "overlays", "lang", "legacy_page"] {
             assert!(v.get(key).is_some(), "{key}");
         }
         assert!(v.get("status").is_none() && v.get("frame").is_none() && v.get("preview").is_none());

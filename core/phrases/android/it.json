@@ -55,5 +55,7 @@
  "As a camera (Android's)": "Come fotocamera (tramite Android)",
  "The app's USB video driver": "Il driver video USB dell'app",
  "Read the card": "Leggi la scheda",
- "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "Automatico va bene per la maggior parte dei telefoni. Scegli il driver USB dell'app se la scheda è elencata come fotocamera ma non mostra alcuna immagine."
+ "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "Automatico va bene per la maggior parte dei telefoni. Scegli il driver USB dell'app se la scheda è elencata come fotocamera ma non mostra alcuna immagine.",
+ "The game's sound on the phone": "Il suono del gioco sul telefono",
+ "Plays the card's sound on the phone's speaker or headphones. Android asks for the microphone permission for it: that's how an app hears a USB sound device. Off: the sound only goes out of the card's HDMI out.": "Riproduce il suono della scheda dall'altoparlante o dalle cuffie del telefono. Android chiede per questo il permesso del microfono: è così che un'app sente un dispositivo audio USB. Disattivato: il suono esce solo dall'uscita HDMI della scheda."
 }

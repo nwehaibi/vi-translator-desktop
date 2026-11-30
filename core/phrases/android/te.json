@@ -75,5 +75,7 @@
  "As a camera (Android's)": "కెమెరాగా (Android ద్వారా)",
  "The app's USB video driver": "యాప్ USB వీడియో డ్రైవర్",
  "Read the card": "కార్డ్‌ను చదవండి",
- "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "చాలా ఫోన్‌లకు ఆటోమేటిక్ సరైనది. కార్డ్ కెమెరాగా జాబితా అయినా చిత్రం చూపకపోతే యాప్ USB డ్రైవర్‌ను ఎంచుకోండి."
+ "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "చాలా ఫోన్‌లకు ఆటోమేటిక్ సరైనది. కార్డ్ కెమెరాగా జాబితా అయినా చిత్రం చూపకపోతే యాప్ USB డ్రైవర్‌ను ఎంచుకోండి.",
+ "The game's sound on the phone": "ఫోన్‌లో గేమ్ శబ్దం",
+ "Plays the card's sound on the phone's speaker or headphones. Android asks for the microphone permission for it: that's how an app hears a USB sound device. Off: the sound only goes out of the card's HDMI out.": "కార్డ్ శబ్దాన్ని ఫోన్ స్పీకర్ లేదా హెడ్‌ఫోన్‌లలో ప్లే చేస్తుంది. దీనికోసం Android మైక్రోఫోన్ అనుమతిని అడుగుతుంది: ఇలాగే ఒక యాప్ USB సౌండ్ పరికరాన్ని వింటుంది. ఆఫ్: శబ్దం కార్డ్ HDMI అవుట్ నుండి మాత్రమే వస్తుంది."
 }

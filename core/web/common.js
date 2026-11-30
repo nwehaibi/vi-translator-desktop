@@ -1820,7 +1820,7 @@ window.AS = (() => {
   // { bottom, cx, maxW } in px of the picture.
   const RIDE_GAP = 0.35; // (of a line's height, between the block and the English, and inside the block)
   function ridePlace(a, areas, fxAll, opts, shown, seen, W, H, measure) {
-    if (coverLook(opts) || !fxOf(fxAll, a.id).ride) return null;
+    if (coverLook(opts) || !followLook(opts) || !fxOf(fxAll, a.id).ride) return null;
     const lead = areas.find((x) => x.enabled && fxOf(fxAll, x.id).ride && fxOf(fxAll, x.id).stack_up) || a;
     const has = (e) => !!(e && e.segments && e.segments.length);
     const s = seen[lead.id], e = shown[lead.id];
@@ -1864,6 +1864,76 @@ window.AS = (() => {
     return h;
   }
   const coverLook = (opts) => !!(opts && opts.more && opts.more[COVER] === true);
+  // The game profile's switch under "Above the game's text" (config.rs follow_look): the translation
+  // follows the game's lines up and down, each line keeping its place. Off: the area's own fixed place.
+  // On unless set.
+  const FOLLOW = "translation_follow";
+  const followLook = (opts) => !(opts && opts.more && opts.more[FOLLOW] === false);
+
+  // Lines that keep their place (the core's LineSlots: ev.slots, the slot of each of the translation's
+  // parts, slot 0 the bottom): each part its own box in a column, the newest on top; a slot whose line
+  // is gone stays as an empty place of its height, so the ones above it don't move. The column's bottom
+  // only goes up (the English growing under it), never down, while its run of slots goes on.
+  const kept = {};
+  function keptParts(ev) {
+    const slots = ev && Array.isArray(ev.slots) ? ev.slots : [];
+    if (!slots.length) return null;
+    if (slots.length === 1) return [[slots[0], ev.segments]];
+    const parts = [[]];
+    for (const sg of ev.segments) {
+      if (sg[0] === "\n" && !sg[1]) parts.push([]);
+      else parts[parts.length - 1].push(sg);
+    }
+    return parts.length === slots.length ? parts.map((p, i) => [slots[i], p]) : null;
+  }
+  const BOX_LOOK = ["background", "padding", "borderRadius", "border", "borderImage", "boxShadow"];
+  function drawKept(box, a, parts, ev, style, R, P, fadeMs, lh) {
+    let st = kept[a.id];
+    if (!st || st.run !== ev.slot_run) st = kept[a.id] = { run: ev.slot_run, bottom: R.bottom, h: {}, text: {} };
+    st.bottom = Math.min(st.bottom, R.bottom);
+    // (the box's own look on each line's box: an empty place shows nothing)
+    const boxLook = {};
+    for (const p of BOX_LOOK) boxLook[p] = box.style[p];
+    Object.assign(box.style, { background: "transparent", padding: "0", border: "none", borderImage: "none", boxShadow: "none", borderRadius: "0" });
+    const bySlot = {};
+    let top = 0;
+    for (const [slot, segs] of parts) {
+      bySlot[slot] = segs;
+      top = Math.max(top, slot);
+    }
+    const gap = 0.2 * lh;
+    box.innerHTML = "";
+    const els = [];
+    for (let slot = top; slot >= 0; slot--) {
+      const el = document.createElement("div");
+      el.style.margin = slot === top ? "0 auto" : `${gap}px auto 0`;
+      if (bySlot[slot]) {
+        el.innerHTML = segHtml(bySlot[slot], style.keep_colors);
+        Object.assign(el.style, boxLook, { display: "block", width: "fit-content", maxWidth: "100%", boxSizing: "border-box" });
+        const plain = bySlot[slot].map((sg) => sg[0]).join("");
+        if (fadeMs > 0 && st.text[slot] !== plain) {
+          el.style.opacity = "0";
+          el.style.transition = `opacity ${fadeMs}ms ease-out`;
+        }
+        st.text[slot] = plain;
+        els.push([slot, el, true]);
+      } else {
+        // (an empty place: as tall as its line was; one never drawn here, a line's height)
+        Object.assign(el.style, { height: `${st.h[slot] || lh * 1.6}px`, visibility: "hidden" });
+        delete st.text[slot];
+        els.push([slot, el, false]);
+      }
+      box.appendChild(el);
+    }
+    placeRide(box, { bottom: st.bottom, cx: R.cx, maxW: R.maxW }, P, 0);
+    for (const [slot, el, live] of els) {
+      if (live) st.h[slot] = el.getBoundingClientRect().height;
+      if (live && el.style.opacity === "0") {
+        void el.offsetWidth;
+        el.style.opacity = "1";
+      }
+    }
+  }
 
   // Draw one read area's line in `box`: its translation (ev), or, with the "over the game's text"
   // look, the black box alone over text seen there and not translated yet (cover). k, sizeH: as for
@@ -1880,15 +1950,20 @@ window.AS = (() => {
     const src = has ? ev : early ? cover : null;
     if (!src) {
       renderBox(box, [], baseStyle, k, 1, "", a);
+      delete kept[a.id];
       return false;
     }
     // (the game's text and box where they were when read again a few pixels off: see `steady`)
     const tb = P.noBoxes ? null : steady(a.id + "|text", src.text_box);
     const gbox = P.noBoxes ? null : steady(a.id + "|game", src.game_box);
     const L = look(a, styleOf(a, baseStyle), opts, tb);
+    const parts = has && P.ride && !atText(L.placement) ? keptParts(ev) : null;
+    if (!parts) delete kept[a.id];
     renderBox(box, has ? ev.segments : [], L.style, k, a.font_scale, L.placement, L.area, matchedPx(a, src.line_h, sizeH),
-      { fadeMs: fx.fade_ms, empty: early, accent: fx.accent });
-    if (atText(L.placement)) {
+      { fadeMs: parts ? 0 : fx.fade_ms, empty: early, accent: fx.accent });
+    if (parts) {
+      drawKept(box, a, parts, ev, L.style, P.ride, P, fx.fade_ms, (src.line_h || 0.025) * P.H);
+    } else if (atText(L.placement)) {
       placeAtText(box, L.placement, tb, src.line_h, P.W, P.H, P.ox, P.oy, P.areaW, P.areaH, gbox,
         { min: early || fx.cover_min, also: has && early === false && cover && coverLook(opts) && fx.cover_early && fx.stack_up ? cover : null });
     } else if (P.ride) {
@@ -1951,5 +2026,5 @@ window.AS = (() => {
   // An area's text style: its own, else the profile's (areas from before had none of their own).
   const styleOf = (area, base) => (area && area.style) || base;
 
-  return { _phone: { PHONE_BOX: PHONE_BOX, PHONE_FIT: PHONE_FIT, PHONE_QUAD: PHONE_QUAD }, STEADY, steady, setLang, styleOf, esc, segHtml, rectFor, alignOf, anchor, renderBox, renderScreen, matchedPx, placeUnderText, atText, placeAtText, look, COVER, fxOf, coverLook, drawLine, ridePlace, measureBox, renderPhone };
+  return { _phone: { PHONE_BOX: PHONE_BOX, PHONE_FIT: PHONE_FIT, PHONE_QUAD: PHONE_QUAD }, STEADY, steady, setLang, styleOf, esc, segHtml, rectFor, alignOf, anchor, renderBox, renderScreen, matchedPx, placeUnderText, atText, placeAtText, look, COVER, FOLLOW, fxOf, coverLook, followLook, drawLine, ridePlace, measureBox, renderPhone };
 })();

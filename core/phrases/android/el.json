@@ -67,5 +67,7 @@
  "As a camera (Android's)": "Ως κάμερα (μέσω Android)",
  "The app's USB video driver": "Το πρόγραμμα οδήγησης βίντεο USB της εφαρμογής",
  "Read the card": "Ανάγνωση της κάρτας",
- "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "Το Αυτόματα ταιριάζει στα περισσότερα τηλέφωνα. Επιλέξτε το πρόγραμμα οδήγησης USB της εφαρμογής αν η κάρτα εμφανίζεται ως κάμερα αλλά δεν δείχνει εικόνα."
+ "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "Το Αυτόματα ταιριάζει στα περισσότερα τηλέφωνα. Επιλέξτε το πρόγραμμα οδήγησης USB της εφαρμογής αν η κάρτα εμφανίζεται ως κάμερα αλλά δεν δείχνει εικόνα.",
+ "The game's sound on the phone": "Ο ήχος του παιχνιδιού στο κινητό",
+ "Plays the card's sound on the phone's speaker or headphones. Android asks for the microphone permission for it: that's how an app hears a USB sound device. Off: the sound only goes out of the card's HDMI out.": "Παίζει τον ήχο της κάρτας από το ηχείο ή τα ακουστικά του κινητού. Το Android ζητά γι' αυτό την άδεια μικροφώνου: έτσι μια εφαρμογή ακούει μια συσκευή ήχου USB. Ανενεργό: ο ήχος βγαίνει μόνο από την έξοδο HDMI της κάρτας."
 }

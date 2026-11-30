@@ -386,8 +386,9 @@ pub struct Config {
     /// name it had in a test build.)
     #[serde(alias = "stream_resolution")]
     pub ps5_resolution: u32,
-    /// The Xbox stream's height: 1080 or 720. 0 until the app moves its own saved one in; read it
-    /// through `xbox_resolution()`.
+    /// The Xbox stream's height: 1080 or 720, or `XBOX_AUTO_RESOLUTION` (the app picks from what the
+    /// device can do, the default). 0 until the app moves its own saved one in; read it through
+    /// `xbox_resolution()` (a height) or `xbox_resolution_choice()` (Auto kept).
     pub xbox_resolution: u32,
     /// After lost frames or a picture the decoder couldn't read, a new whole picture (a keyframe) is
     /// asked for at once instead of waiting for the stream's own recovery.
@@ -504,9 +505,14 @@ impl Default for AreaFx {
     }
 }
 
-/// How far above its area a stacking area reads (fraction of the picture's height): ten lines of
-/// GTA VI's subtitles.
-pub const STACK_H: f64 = 0.36;
+/// How far above its area a stacking area reads (fraction of the picture's height): thirteen lines of
+/// GTA VI's subtitles. Only while the lines go on up from the area's own line 1 (see
+/// `engine::read_stacked`): text higher up with nothing at the bottom is never a subtitle.
+pub const STACK_H: f64 = 0.46;
+
+/// The game profile's switch "Read taller subtitle stacks" (`Config::tall_stacks`), saved with the
+/// profile's page switches like "translation_follow".
+pub const TALL: &str = "subtitle_tall";
 
 /// GTA VI's help box (top left), measured on 2,700 frames of a 1080p stream (124 with its edges
 /// clear, to the pixel): its left edge at 32 px, its top at 288, at most 445 px wide (its width and
@@ -520,11 +526,18 @@ pub fn box_anchor(a: &Area) -> Option<[f64; 3]> {
 }
 
 /// The part of the picture an area whose lines stack up is read in: up to STACK_H above its bottom.
-pub fn stack_grown(a: &Area) -> Area {
+pub fn stack_grown(a: &Area, tall: bool) -> Area {
+    if !tall {
+        return a.clone();
+    }
     let bottom = (a.y + a.h).clamp(0.0, 1.0);
     let top = (bottom - STACK_H).max(0.0).min(a.y);
     Area { y: top, h: bottom - top, ..a.clone() }
 }
+
+/// The game profile's switch under the look "Above the game's text" (`Config::follow_look`), saved
+/// with the profile's page switches like "translation_cover".
+pub const FOLLOW: &str = "translation_follow";
 
 /// GTA VI's subtitles stack up from their bottom line (the built-in areas' ids).
 pub fn stack_default(area: &str) -> bool {
@@ -580,6 +593,23 @@ impl Config {
     /// The game profile's look puts each translation over the game's lines, on a black box.
     pub fn cover_look(&self) -> bool {
         self.profile_opts.more.get("translation_cover") == Some(&true)
+    }
+    /// With the look "Above the game's text": the translation moves up and down with the game's lines
+    /// (`AreaFx::ride`), each line keeping its place while it's up (`engine::LineSlots`). Off (the
+    /// profile's switch `translation_follow`): the area's own fixed place, as before. On unless set.
+    pub fn follow_look(&self) -> bool {
+        self.profile_opts.more.get(FOLLOW) != Some(&false)
+    }
+    /// This area's translation rides above the game's stacked lines now: its own switch, the look
+    /// above the game's text, and that look following the lines.
+    pub fn rides(&self, area: &str) -> bool {
+        !self.cover_look() && self.follow_look() && self.fx(area).rides(area)
+    }
+    /// An area whose lines stack up is read up to STACK_H above it, while the lines go on up from its
+    /// own line 1 (`stack_grown`). Off (the profile's switch `subtitle_tall`): only the area's own
+    /// height, about two lines. On unless set.
+    pub fn tall_stacks(&self) -> bool {
+        self.profile_opts.more.get(TALL) != Some(&false)
     }
 }
 
@@ -997,6 +1027,11 @@ pub const STREAM_FPS: [u32; 2] = [60, 30];
 pub const STREAM_READ_FPS: [u32; 4] = [0, 30, 20, 12];
 pub const STREAM_BITRATES: [u32; 6] = [0, 5000, 8000, 10000, 15000, 20000];
 pub const STREAM_RESOLUTIONS: [u32; 2] = [1080, 720];
+/// The Xbox's "Automatic" resolution: each app picks the height (a phone 720p when it can't keep up
+/// with 1080p, Android's StreamOptions; anywhere else 1080p).
+pub const XBOX_AUTO_RESOLUTION: u32 = 1;
+/// The Xbox's choices: Automatic, then the heights.
+pub const XBOX_RESOLUTIONS: [u32; 3] = [XBOX_AUTO_RESOLUTION, 1080, 720];
 
 /// The built-in GTA VI profile with its look "Over the game's text" (the black box over the English).
 fn cover_shown() -> std::collections::BTreeMap<String, Shown> {
@@ -1304,7 +1339,7 @@ impl Config {
         if !STREAM_RESOLUTIONS.contains(&self.ps5_resolution) {
             self.ps5_resolution = 0;
         }
-        if !STREAM_RESOLUTIONS.contains(&self.xbox_resolution) {
+        if !XBOX_RESOLUTIONS.contains(&self.xbox_resolution) {
             self.xbox_resolution = 0;
         }
     }
@@ -1316,23 +1351,30 @@ impl Config {
     }
 
     /// The PS5's resolution an app streams at unless the player chose: the desktop's 1080p, a
-    /// phone's 720p (as each did before the setting). The Xbox's is 1080p everywhere.
+    /// phone's 720p (as each did before the setting). The Xbox's is Automatic everywhere.
     pub fn default_ps5_resolution(&self) -> u32 {
         if self.phone { 720 } else { 1080 }
     }
-    pub const DEFAULT_XBOX_RESOLUTION: u32 = 1080;
+    pub const DEFAULT_XBOX_RESOLUTION: u32 = XBOX_AUTO_RESOLUTION;
+    /// The Xbox's height for Automatic in an app that doesn't pick one of its own.
+    pub const XBOX_AUTO_HEIGHT: u32 = 1080;
 
     /// The PS5 stream's height: the player's, else the app's default.
     pub fn ps5_resolution(&self) -> u32 {
         if STREAM_RESOLUTIONS.contains(&self.ps5_resolution) { self.ps5_resolution } else { self.default_ps5_resolution() }
     }
-    /// The Xbox stream's height: the player's, else 1080.
+    /// The Xbox stream's height: the player's, else (Automatic) 1080. An app that picks Automatic's
+    /// height itself reads `xbox_resolution_choice()`.
     pub fn xbox_resolution(&self) -> u32 {
-        if STREAM_RESOLUTIONS.contains(&self.xbox_resolution) { self.xbox_resolution } else { Self::DEFAULT_XBOX_RESOLUTION }
+        if STREAM_RESOLUTIONS.contains(&self.xbox_resolution) { self.xbox_resolution } else { Self::XBOX_AUTO_HEIGHT }
+    }
+    /// The Xbox's setting: 1080, 720 or `XBOX_AUTO_RESOLUTION` (also for 0, not moved in yet).
+    pub fn xbox_resolution_choice(&self) -> u32 {
+        if XBOX_RESOLUTIONS.contains(&self.xbox_resolution) { self.xbox_resolution } else { Self::DEFAULT_XBOX_RESOLUTION }
     }
 
     /// Moves the resolutions each app kept on its own (before they were shared settings) in, once:
-    /// only one still 0 takes the app's value (or its default when that isn't 1080 or 720). True when
+    /// only one still 0 takes the app's value (or its default when that isn't one of its choices). True when
     /// anything changed (save then). Each app calls it once it has its settings.
     pub fn adopt_stream_resolutions(&mut self, ps5: u32, xbox: u32) -> bool {
         let mut changed = false;
@@ -1341,7 +1383,7 @@ impl Config {
             changed = true;
         }
         if self.xbox_resolution == 0 {
-            self.xbox_resolution = if STREAM_RESOLUTIONS.contains(&xbox) { xbox } else { Self::DEFAULT_XBOX_RESOLUTION };
+            self.xbox_resolution = if XBOX_RESOLUTIONS.contains(&xbox) { xbox } else { Self::DEFAULT_XBOX_RESOLUTION };
             changed = true;
         }
         changed
@@ -1482,7 +1524,7 @@ mod profile_tests {
         assert_eq!(p.stream_bitrate(), 10000, "the 720p preset");
         // nonsense from a file or another app: the defaults; a choice is kept
         let mut c: Config = serde_json::from_str(
-            r#"{"stream_codec": "av1", "stream_decoder": "gpu", "stream_fps": 45, "stream_read_fps": 7, "stream_bitrate_kbps": 1234, "ps5_resolution": 2160, "xbox_resolution": 1}"#,
+            r#"{"stream_codec": "av1", "stream_decoder": "gpu", "stream_fps": 45, "stream_read_fps": 7, "stream_bitrate_kbps": 1234, "ps5_resolution": 2160, "xbox_resolution": 4}"#,
         )
         .unwrap();
         c.normalize();
@@ -1493,6 +1535,14 @@ mod profile_tests {
         assert_eq!((c.stream_codec.as_str(), c.stream_decoder.as_str(), c.stream_bitrate(), c.stream_fps, c.ps5_resolution(), c.stream_read_fps), ("h265", "hardware", 8000, 30, 720, 12));
         c.stream_bitrate_kbps = 0;
         assert_eq!(c.stream_bitrate(), 10000, "the 720p preset");
+        // the Xbox's Automatic is kept: a height of 1080 where the app doesn't pick one
+        let mut c: Config = serde_json::from_str(r#"{"xbox_resolution": 1, "ps5_resolution": 1}"#).unwrap();
+        c.normalize();
+        assert_eq!((c.xbox_resolution, c.xbox_resolution_choice(), c.xbox_resolution()), (XBOX_AUTO_RESOLUTION, XBOX_AUTO_RESOLUTION, 1080));
+        assert_eq!(c.ps5_resolution, 0, "the PS5 has no Automatic");
+        let mut c: Config = serde_json::from_str(r#"{"xbox_resolution": 720}"#).unwrap();
+        c.normalize();
+        assert_eq!((c.xbox_resolution_choice(), c.xbox_resolution()), (720, 720));
         // the test build's one shared resolution reads as the PS5's
         let c: Config = serde_json::from_str(r#"{"stream_resolution": 720}"#).unwrap();
         assert_eq!(c.ps5_resolution, 720);
@@ -1511,17 +1561,20 @@ mod profile_tests {
         // nothing saved in the app (or nonsense): its defaults
         let mut p = Config { phone: true, ..Config::default() };
         assert!(p.adopt_stream_resolutions(0, 4));
-        assert_eq!((p.ps5_resolution, p.xbox_resolution), (720, 1080));
+        assert_eq!((p.ps5_resolution, p.xbox_resolution), (720, XBOX_AUTO_RESOLUTION), "the Xbox Automatic");
         let mut d = Config::default();
         assert!(d.adopt_stream_resolutions(0, 0));
-        assert_eq!((d.ps5_resolution, d.xbox_resolution), (1080, 1080));
+        assert_eq!((d.ps5_resolution, d.xbox_resolution, d.xbox_resolution()), (1080, XBOX_AUTO_RESOLUTION, 1080));
+        let mut d = Config::default();
+        assert!(d.adopt_stream_resolutions(0, XBOX_AUTO_RESOLUTION));
+        assert_eq!(d.xbox_resolution, XBOX_AUTO_RESOLUTION);
         // saved and read back: kept
         let dir = std::env::temp_dir().join(format!("vit-stream-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.json");
         p.save(&path).unwrap();
         let back = Config::load(&path);
-        assert_eq!((back.ps5_resolution, back.xbox_resolution), (720, 1080));
+        assert_eq!((back.ps5_resolution, back.xbox_resolution), (720, XBOX_AUTO_RESOLUTION));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1977,5 +2030,30 @@ mod profile_tests {
         for good in ["Segoe UI", "Bahnschrift SemiLight", "(A) Arslan Wessam A", "Font & Co.", "Kufi+", "خط", "Sakkal Majalla"] {
             assert_eq!(clean_font(good), good);
         }
+    }
+
+    #[test]
+    fn the_translation_follows_the_lines_unless_switched_off() {
+        let mut c = Config::default();
+        assert!(c.follow_look() && c.rides("subtitles") && c.rides("instructions") && !c.rides("help"));
+        // (saved with the profile's page switches, as the look itself)
+        c.profile_opts.more.insert(FOLLOW.into(), false);
+        assert!(!c.follow_look() && !c.rides("subtitles"));
+        c.profile_opts.more.insert(FOLLOW.into(), true);
+        c.profile_opts.more.insert("translation_cover".into(), true);
+        assert!(!c.rides("subtitles"), "over the game's text: nothing rides");
+    }
+
+    #[test]
+    fn taller_stacks_are_read_unless_switched_off() {
+        let mut c = Config::default();
+        let a = c.areas.iter().find(|a| a.id == "subtitles").unwrap().clone();
+        assert!(c.tall_stacks());
+        let g = stack_grown(&a, c.tall_stacks());
+        assert!((g.y + g.h - (a.y + a.h)).abs() < 1e-9, "the same bottom");
+        assert!((g.y - (a.y + a.h - STACK_H)).abs() < 1e-9 && g.y < 0.5, "up to thirteen lines above: {}", g.y);
+        c.profile_opts.more.insert(TALL.into(), false);
+        let g = stack_grown(&a, c.tall_stacks());
+        assert!((g.y - a.y).abs() < 1e-9 && (g.h - a.h).abs() < 1e-9, "the area as it is");
     }
 }

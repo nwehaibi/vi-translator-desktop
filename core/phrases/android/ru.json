@@ -73,5 +73,7 @@
  "As a camera (Android's)": "Как камера (средствами Android)",
  "The app's USB video driver": "USB-видеодрайвер приложения",
  "Read the card": "Читать карту",
- "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "Автоматически подходит для большинства телефонов. Выберите USB-драйвер приложения, если карта видна как камера, но не показывает изображение."
+ "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "Автоматически подходит для большинства телефонов. Выберите USB-драйвер приложения, если карта видна как камера, но не показывает изображение.",
+ "The game's sound on the phone": "Звук игры на телефоне",
+ "Plays the card's sound on the phone's speaker or headphones. Android asks for the microphone permission for it: that's how an app hears a USB sound device. Off: the sound only goes out of the card's HDMI out.": "Воспроизводит звук карты через динамик или наушники телефона. Для этого Android запрашивает разрешение на микрофон: так приложение слышит звуковое USB-устройство. Выкл.: звук выходит только через HDMI-выход карты."
 }

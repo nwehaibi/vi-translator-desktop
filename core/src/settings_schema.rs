@@ -200,6 +200,10 @@ fn preview() -> Value {
 fn streaming() -> Value {
     let num = |v: u32, unit: &str| json!({ "value": v, "label": format!("{v}{unit}") });
     let resolutions: Vec<Value> = crate::config::STREAM_RESOLUTIONS.iter().map(|&r| num(r, "p")).collect();
+    let xbox_resolutions: Vec<Value> = crate::config::XBOX_RESOLUTIONS
+        .iter()
+        .map(|&r| if r == crate::config::XBOX_AUTO_RESOLUTION { json!({ "value": r, "label": "Automatic" }) } else { num(r, "p") })
+        .collect();
     let fps: Vec<Value> = crate::config::STREAM_FPS.iter().map(|&f| num(f, " fps")).collect();
     let bitrates: Vec<Value> = crate::config::STREAM_BITRATES
         .iter()
@@ -212,8 +216,8 @@ fn streaming() -> Value {
     json!([
         { "key": "ps5_resolution", "kind": "select", "label": "Stream resolution (PS5)", "options": resolutions,
           "help": "The picture the console sends. The stream starts again when it changes." },
-        { "key": "xbox_resolution", "kind": "select", "label": "Stream resolution (Xbox)", "options": resolutions,
-          "help": "The picture the console sends. The stream starts again when it changes." },
+        { "key": "xbox_resolution", "kind": "select", "label": "Stream resolution (Xbox)", "options": xbox_resolutions,
+          "help": "The picture the console sends. Automatic: 1080p, or 720p on a phone that can't keep up with it. The stream starts again when it changes." },
         { "key": "stream_fps", "kind": "select", "label": "Stream frame rate", "options": fps,
           "help": "PS5 only. 30 halves the work of the network and the decoder." },
         { "key": "stream_bitrate_kbps", "kind": "select", "label": "Stream bitrate", "options": bitrates,
@@ -401,7 +405,7 @@ pub fn schema(p: Platform) -> Value {
     // (the stream's, each app's own: 0 in a fresh config means "the app's")
     cfg["stream_fps"] = json!(defaults.default_stream_fps());
     cfg["ps5_resolution"] = json!(defaults.ps5_resolution());
-    cfg["xbox_resolution"] = json!(defaults.xbox_resolution());
+    cfg["xbox_resolution"] = json!(defaults.xbox_resolution_choice());
     let style = serde_json::to_value(Style::default()).unwrap_or_default();
     for sec in s["sections"].as_array_mut().into_iter().flatten() {
         let from = match sec["target"].as_str() {
@@ -660,7 +664,7 @@ mod tests {
             );
             let d = |k: &str| item(&s, "streaming", k)["default"].clone();
             let (ps5, fps) = if p.is_phone() { (720, 30) } else { (1080, 60) };
-            assert_eq!((d("ps5_resolution"), d("xbox_resolution"), d("stream_fps")), (json!(ps5), json!(1080), json!(fps)), "{p:?}: each app's own");
+            assert_eq!((d("ps5_resolution"), d("xbox_resolution"), d("stream_fps")), (json!(ps5), json!(crate::config::XBOX_AUTO_RESOLUTION), json!(fps)), "{p:?}: each app's own (the Xbox Automatic)");
             assert_eq!((d("stream_bitrate_kbps"), d("stream_read_fps")), (json!(0), json!(0)));
             assert_eq!(d("stream_codec"), "h264");
             assert_eq!((d("stream_threaded"), d("stream_fast_recovery"), d("stream_stats")), (json!(false), json!(false), json!(false)));
@@ -671,7 +675,7 @@ mod tests {
             assert_eq!(values("stream_read_fps"), crate::config::STREAM_READ_FPS);
             assert_eq!(values("stream_fps"), crate::config::STREAM_FPS);
             assert_eq!(values("ps5_resolution"), crate::config::STREAM_RESOLUTIONS);
-            assert_eq!(values("xbox_resolution"), crate::config::STREAM_RESOLUTIONS);
+            assert_eq!(values("xbox_resolution"), crate::config::XBOX_RESOLUTIONS);
         }
         let mut patch: Map<String, Value> = serde_json::from_value(json!({
             "stream_codec": "av1", "stream_decoder": "hardware", "stream_bitrate_kbps": 7000, "stream_fps": 30, "stream_threaded": 1, "ps5_resolution": 720

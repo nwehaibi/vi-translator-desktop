@@ -71,5 +71,7 @@
  "As a camera (Android's)": "作為相機（Android 提供）",
  "The app's USB video driver": "應用程式的 USB 視訊驅動程式",
  "Read the card": "讀取擷取卡",
- "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "「自動」適合大多數手機。如果擷取卡被列為相機但沒有畫面，請選擇應用程式的 USB 驅動程式。"
+ "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "「自動」適合大多數手機。如果擷取卡被列為相機但沒有畫面，請選擇應用程式的 USB 驅動程式。",
+ "The game's sound on the phone": "在手機上播放遊戲聲音",
+ "Plays the card's sound on the phone's speaker or headphones. Android asks for the microphone permission for it: that's how an app hears a USB sound device. Off: the sound only goes out of the card's HDMI out.": "用手機的喇叭或耳機播放擷取卡的聲音。為此 Android 會要求麥克風權限：應用程式就是這樣聽到 USB 音訊裝置的。關閉：聲音只從擷取卡的 HDMI 輸出埠輸出。"
 }

@@ -231,6 +231,9 @@ pub struct XboxHomeCheck {
     pub focus: Option<String>,
     /// milliseconds until the next check
     pub next_ms: u32,
+    /// this check, for the status line: the app in front, "none" when the console names none, or the
+    /// error asking for it (e.g. "HTTP 403 from xccs.xboxlive.com")
+    pub result: String,
 }
 
 /// The stream paused while the Xbox shows Home, so games keep HDR and Dolby Atmos on the TV (a game
@@ -261,7 +264,12 @@ impl XboxHomeWatch {
             xb::focus::Action::Pause => XboxHomeAction::Pause,
             xb::focus::Action::Resume => XboxHomeAction::Resume,
         };
-        XboxHomeCheck { action, paused: w.paused(), focus: w.last().map(String::from), next_ms: w.wait().as_millis() as u32 }
+        let result = match &focus {
+            Ok(Some(f)) => f.clone(),
+            Ok(None) => "none".into(),
+            Err(e) => e.to_string().chars().take(120).collect(),
+        };
+        XboxHomeCheck { action, paused: w.paused(), focus: w.last().map(String::from), next_ms: w.wait().as_millis() as u32, result }
     }
 
     /// The stream was started again by the app itself (not on `Resume`).

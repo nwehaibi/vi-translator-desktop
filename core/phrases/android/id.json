@@ -51,5 +51,7 @@
  "As a camera (Android's)": "Sebagai kamera (dari Android)",
  "The app's USB video driver": "Driver video USB aplikasi",
  "Read the card": "Baca kartu",
- "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "Otomatis cocok untuk sebagian besar ponsel. Pilih driver USB aplikasi jika kartu terdaftar sebagai kamera tetapi tidak menampilkan gambar."
+ "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "Otomatis cocok untuk sebagian besar ponsel. Pilih driver USB aplikasi jika kartu terdaftar sebagai kamera tetapi tidak menampilkan gambar.",
+ "The game's sound on the phone": "Suara game di ponsel",
+ "Plays the card's sound on the phone's speaker or headphones. Android asks for the microphone permission for it: that's how an app hears a USB sound device. Off: the sound only goes out of the card's HDMI out.": "Memutar suara kartu di speaker atau headphone ponsel. Untuk itu Android meminta izin mikrofon: begitulah aplikasi mendengar perangkat suara USB. Nonaktif: suara hanya keluar dari HDMI out kartu."
 }

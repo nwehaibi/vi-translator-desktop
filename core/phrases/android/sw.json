@@ -69,5 +69,7 @@
  "As a camera (Android's)": "Kama kamera (kupitia Android)",
  "The app's USB video driver": "Kiendeshi cha video cha USB cha programu",
  "Read the card": "Soma kadi",
- "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "Kiotomatiki kinafaa kwa simu nyingi. Chagua kiendeshi cha USB cha programu ikiwa kadi imeorodheshwa kama kamera lakini haionyeshi picha."
+ "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "Kiotomatiki kinafaa kwa simu nyingi. Chagua kiendeshi cha USB cha programu ikiwa kadi imeorodheshwa kama kamera lakini haionyeshi picha.",
+ "The game's sound on the phone": "Sauti ya mchezo kwenye simu",
+ "Plays the card's sound on the phone's speaker or headphones. Android asks for the microphone permission for it: that's how an app hears a USB sound device. Off: the sound only goes out of the card's HDMI out.": "Hucheza sauti ya kadi kwenye spika au vipokea sauti vya simu. Android huomba ruhusa ya maikrofoni kwa hilo: hivyo ndivyo programu husikia kifaa cha sauti cha USB. Imezimwa: sauti hutoka tu kupitia HDMI out ya kadi."
 }

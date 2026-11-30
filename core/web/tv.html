@@ -126,7 +126,8 @@
         setTimeout(poll, wait);
       }
       window.addEventListener("resize", draw);
-      document.fonts.ready.then(draw);
+      // (drawn again once the fonts are in; on Chromium 38, webOS 3, `ready` is still a function, not a promise)
+      if (document.fonts) Promise.resolve(typeof document.fonts.ready === "function" ? document.fonts.ready() : document.fonts.ready).then(draw);
       poll();
     </script>
   </body>

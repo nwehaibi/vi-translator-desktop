@@ -55,5 +55,7 @@
  "As a camera (Android's)": "Als camera (via Android)",
  "The app's USB video driver": "De USB-videodriver van de app",
  "Read the card": "Kaart lezen",
- "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "Automatisch is goed voor de meeste telefoons. Kies de USB-driver van de app als de kaart als camera wordt vermeld maar geen beeld toont."
+ "Automatic is right for most phones. Choose the app's USB driver if the card is listed as a camera but shows no picture.": "Automatisch is goed voor de meeste telefoons. Kies de USB-driver van de app als de kaart als camera wordt vermeld maar geen beeld toont.",
+ "The game's sound on the phone": "Het geluid van de game op de telefoon",
+ "Plays the card's sound on the phone's speaker or headphones. Android asks for the microphone permission for it: that's how an app hears a USB sound device. Off: the sound only goes out of the card's HDMI out.": "Speelt het geluid van de kaart af via de luidspreker of koptelefoon van de telefoon. Android vraagt daarvoor de microfoonrechten: zo hoort een app een USB-geluidsapparaat. Uit: het geluid komt alleen uit de HDMI-uitgang van de kaart."
 }
