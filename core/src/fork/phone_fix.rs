@@ -57,8 +57,8 @@ pub fn tinted<T>(find: impl FnOnce() -> Option<T>) -> Option<T> {
 // ------------------------------------------------------------------------------------- shapes read as words
 
 /// A phone's screen read (phone.rs `read_screen_at`): the shapes the reading took for words — a letter or three over
-/// a box far taller than the text (the chat's "<" back arrow read "al", its contact's picture "os", the phone's edge "I",
-/// 41, 42 and 68 px tall over text 15 px tall) — left out. They joined the title's line to the screen's top edge and
+/// a box far taller than the text (the chat's "<" back arrow, its contact's picture and the phone's edge, each read as a
+/// letter or two 41, 42 and 68 px tall over text 15 px tall) — left out. They joined the title's line to the screen's top edge and
 /// to the first message under it, and the original's rule for a line its edge cuts dropped them both: no contact's
 /// name, no first message. Only on an Xbox with the fixes on.
 pub fn drop_shapes(words: &mut Vec<crate::ocr::Word>) {
@@ -71,7 +71,47 @@ pub fn drop_shapes(words: &mut Vec<crate::ocr::Word>) {
     }
     hs.sort_unstable();
     let lh = hs[hs.len() / 2].max(6);
-    words.retain(|w| !(w.text.chars().filter(|c| c.is_alphanumeric()).count() <= 3 && w.rect.3 > lh * 2));
+    words.retain(|w| {
+        let chars = w.text.chars().filter(|c| c.is_alphanumeric()).count() as u32;
+        // (a letter or three over a box far taller than the text: a picture, an arrow, the phone's edge)
+        let shape = chars <= 3 && w.rect.3 > lh * 2;
+        // (a "word" stretched far past its letters, or far taller than a line: a bubble's or a card's edge the stream's
+        // compression made letters of — ten letters 316 px wide and 35 tall over the last message, seven 254 px wide
+        // under it, where a letter is 9 px and a line 15: they joined the message's lines and broke it in two)
+        let stretched = chars >= 1 && w.rect.2 * 2 > chars * lh * 3;
+        let tall = w.rect.3 > lh * 2 && w.rect.3 > 24;
+        !(shape || stretched || tall)
+    });
+}
+
+/// A phone's pieces (frame pixels, after the original found each one's emojis): the letters the reading made of an
+/// emoji left out of the message's words ("4", "#2", "$3", "42" read where a picture is, in the middle of a message or
+/// at its end, sent to the translator as words). Each emoji keeps its own place in the translation, as
+/// the original gives it. `words`: the screen's words as read (the screen's crop pixels, at `sx`, `sy`).
+pub fn emoji_words(pieces: &mut [Piece], words: &[crate::ocr::Word], sx: u32, sy: u32) {
+    if !xbox_pages::fixes() {
+        return;
+    }
+    for p in pieces.iter_mut().filter(|p| !p.emoji.is_empty()) {
+        for w in words {
+            let chars = w.text.chars().filter(|c| c.is_alphanumeric()).count();
+            if chars > 3 || w.text.chars().filter(|c| c.is_alphabetic()).count() > 1 {
+                continue;
+            }
+            let r = (w.rect.0 + sx, w.rect.1 + sy, w.rect.2, w.rect.3);
+            let (cx, cy) = (r.0 + r.2 / 2, r.1 + r.3 / 2);
+            let on_emoji = p.emoji.iter().any(|e| cx + 2 >= e.0 && cx <= e.0 + e.2 + 2 && cy + 2 >= e.1 && cy <= e.1 + e.3 + 2);
+            if !on_emoji {
+                continue;
+            }
+            // (the token as it is in the message: its first whole occurrence)
+            let toks: Vec<&str> = p.en.split(' ').collect();
+            if let Some(i) = toks.iter().position(|t| *t == w.text) {
+                let kept: Vec<&str> = toks.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, t)| *t).collect();
+                p.en = kept.join(" ");
+            }
+        }
+    }
 }
 
 // ------------------------------------------------------------------------------------- a steady size
@@ -344,12 +384,13 @@ mod tests {
     #[test]
     fn fork_shapes_read_as_words_are_left_out_of_a_phones_reading() {
         use crate::ocr::Word;
-        // the user's Shirley chat on Xbox, read upright: its header's "<", picture and the phone's edge read as words
+        // a chat on Xbox read upright (a real reading's boxes, its words replaced): the header's "<", the contact's
+        // picture and the phone's edge read as words
         let w = |t: &str, r: Box4, line: u32| Word { text: t.into(), rect: r, line };
         let mut words = vec![
-            w("al", (8, 5, 34, 41), 0), w("Shirley", (214, 19, 58, 18), 0), w("os", (383, 3, 14, 42), 0), w("I", (444, 0, 15, 68), 0),
-            w("So", (105, 64, 21, 14), 1), w("is", (132, 66, 12, 11), 1), w("party???", (180, 60, 74, 19), 1), w("Can", (260, 59, 32, 15), 1), w("come", (308, 60, 47, 13), 1),
-            w("by??", (103, 87, 39, 19), 2), w("sure", (198, 86, 36, 13), 2), w("leave", (284, 88, 44, 17), 2), w("Arugula", (333, 91, 65, 21), 2),
+            w("ut", (8, 5, 34, 41), 0), w("Eiusmod", (214, 19, 58, 18), 0), w("et", (383, 3, 14, 42), 0), w("I", (444, 0, 15, 68), 0),
+            w("Ad", (105, 64, 21, 14), 1), w("ex", (132, 66, 12, 11), 1), w("lorem???", (180, 60, 74, 19), 1), w("Sit", (260, 59, 32, 15), 1), w("amet", (308, 60, 47, 13), 1),
+            w("ea??", (103, 87, 39, 19), 2), w("elit", (198, 86, 36, 13), 2), w("ipsum", (284, 88, 44, 17), 2), w("Nostrud", (333, 91, 65, 21), 2),
         ];
         let original = crate::phone::pieces(&words, 462, 696);
         // (the original: one piece from the screen's top, name and message together)
@@ -358,11 +399,45 @@ mod tests {
         xbox_pages::test_active(Some(true));
         drop_shapes(&mut words);
         xbox_pages::test_active(None);
-        assert_eq!(words.iter().map(|w| w.text.as_str()).take(2).collect::<Vec<_>>(), ["Shirley", "So"]);
+        assert_eq!(words.iter().map(|w| w.text.as_str()).take(2).collect::<Vec<_>>(), ["Eiusmod", "Ad"]);
         let now = crate::phone::pieces(&words, 462, 696);
         assert_eq!(now.len(), 2, "{now:?}");
-        assert!(now[0].title && now[0].en == "Shirley", "{:?}", now[0]);
-        assert!(now[1].en.starts_with("So is party??? Can come"), "{:?}", now[1]);
+        assert!(now[0].title && now[0].en == "Eiusmod", "{:?}", now[0]);
+        assert!(now[1].en.starts_with("Ad ex lorem??? Sit amet"), "{:?}", now[1]);
+    }
+
+    #[test]
+    fn fork_a_bubbles_edge_read_as_letters_no_longer_splits_the_last_message() {
+        use crate::ocr::Word;
+        // a chat compressed as a weak stream would (JPEG 35), read upright (a real reading's boxes, its words replaced)
+        let w = |t: &str, r: Box4, line: u32| Word { text: t.into(), rect: r, line };
+        let mut words = vec![w("Eiusmod", (213, 15, 59, 36), 0), w("&", (386, 13, 28, 25), 0), w("/", (443, 0, 16, 73), 0), w("Ad", (105, 70, 21, 15), 1), w("ex", (131, 72, 12, 12), 1), w("in", (149, 71, 11, 12), 1), w("a", (165, 72, 9, 11), 1), w("lorem???", (179, 66, 74, 20), 1), w("Sit", (259, 65, 32, 15), 1), w("amet", (307, 66, 47, 12), 1), w("ea??", (103, 94, 38, 18), 2), w("I'd", (147, 94, 23, 13), 2), w("elit", (176, 95, 36, 12), 2), w("sit", (227, 94, 29, 12), 2), w("ipsum", (262, 90, 43, 15), 2), w("Nostrud", (311, 84, 65, 27), 2), w("dolor", (101, 120, 43, 14), 3), w("sed", (150, 118, 24, 15), 3), w("re", (180, 120, 18, 12), 3), w("enim...|", (204, 116, 54, 15), 3), w("qui", (264, 118, 35, 15), 3), w("se", (304, 115, 21, 14), 3), w("est", (331, 114, 25, 14), 3), w("vel", (99, 145, 26, 14), 4), w("I", (131, 144, 4, 14), 4), w("sit", (141, 146, 28, 12), 4), w("magna", (175, 142, 28, 15), 4), w("nec", (208, 143, 28, 17), 4), w("minim", (242, 141, 47, 15), 4), w("tempor", (295, 140, 37, 15), 4), w("quis", (338, 140, 34, 17), 4), w("me", (98, 172, 19, 14), 5), w("sed", (123, 169, 24, 14), 5), w("a", (152, 172, 9, 11), 5), w("per", (166, 169, 30, 17), 5), w("irure!!", (202, 167, 55, 15), 5), w("Nisi!", (263, 166, 47, 15), 5), w("Cum", (99, 229, 33, 16), 6), w("ha'c", (136, 229, 25, 15), 6), w("duis", (164, 228, 33, 20), 6), w("te", (202, 231, 25, 16), 6), w("labore", (232, 227, 50, 16), 6), w("Nam.", (287, 227, 32, 16), 6), w("Au'te", (325, 227, 50, 15), 6), w("ullamco", (97, 254, 58, 19), 7), w("velit", (159, 254, 45, 15), 7), w("nulla.", (209, 256, 60, 17), 7), w("Ab", (87, 315, 23, 16), 8), w("culp'a", (117, 316, 46, 15), 8), w("esse", (168, 319, 34, 12), 8), w("sub.", (208, 316, 31, 15), 8), w("fusc'e", (249, 316, 50, 15), 8), w("vix", (305, 319, 30, 15), 8), w("a", (341, 319, 9, 12), 8), w("tempor", (85, 342, 35, 14), 9), w("est", (126, 342, 25, 14), 9), w("sed", (157, 341, 23, 15), 9), w("sint??", (187, 341, 54, 16), 9), w("&", (253, 344, 13, 13), 9), w("sunt", (81, 403, 35, 15), 10), w("sub", (122, 404, 30, 14), 10), w("te", (189, 408, 24, 14), 10), w("rem", (219, 408, 32, 11), 10), w("ex", (257, 408, 13, 12), 10), w("dolore", (277, 405, 57, 16), 10), w("laboris", (79, 431, 64, 13), 11), w("de", (149, 431, 16, 13), 11), w("3", (171, 429, 10, 16), 11), w("aliqua", (187, 431, 57, 15), 11), w("ANIM", (250, 431, 52, 16), 11), w("@", (85, 477, 29, 30), 12), w("Justo", (127, 485, 50, 16), 12), w("Aliqua", (183, 486, 60, 17), 12), w("Veniam", (249, 488, 57, 19), 12), w("adipiscing", (53, 547, 316, 35), 13), w("res", (69, 569, 24, 15), 14), w("u", (98, 574, 10, 11), 14), w("lacus", (114, 572, 40, 14), 14), w("quo", (160, 572, 27, 15), 14), w("aliquip", (193, 576, 67, 14), 14), w("dis", (265, 578, 27, 16), 14), w("Incididunt?", (67, 597, 105, 16), 15), w("*", (185, 602, 4, 4), 15), w("in", (209, 602, 11, 13), 15), w("ante", (225, 601, 26, 15), 15), w("cillum", (257, 603, 46, 19), 15), w("arcu", (309, 604, 36, 19), 15), w("eam", (65, 622, 26, 14), 16), w("ne", (98, 622, 10, 14), 16), w("u", (114, 627, 9, 11), 16), w("si.", (129, 624, 24, 15), 16), w("ANIM", (160, 625, 51, 16), 16), w("commodo", (40, 654, 254, 15), 17), w("I", (345, 657, 18, 14), 17)];
+        let msg = |ps: &[Piece]| ps.iter().find(|p| p.en.contains("arcu")).map(|p| p.en.clone()).unwrap_or_default();
+        let before = msg(&crate::phone::pieces(&words, 462, 708));
+        xbox_pages::test_active(Some(true));
+        drop_shapes(&mut words);
+        xbox_pages::test_active(None);
+        let after = msg(&crate::phone::pieces(&words, 462, 708));
+        assert!(!words.iter().any(|w| w.text == "adipiscing" || w.text == "commodo"));
+        // (the original's: the edge's letters on the message's first line, "adipiscing res u lacus…", or the line lost)
+        assert!(!before.starts_with("res u lacus quo aliquip dis"), "before: {before:?}");
+        // the last message whole, its first line with it
+        assert!(after.starts_with("res u lacus quo aliquip dis") && after.contains("ANIM"), "before: {before:?} after: {after:?}");
+    }
+
+    #[test]
+    fn fork_an_emoji_read_as_a_letter_leaves_the_message() {
+        use crate::ocr::Word;
+        let mut p = piece("sunt sub 4 te rem ex dolore laboris", (700, 500, 260, 50));
+        p.emoji = vec![(770, 502, 23, 24)];
+        let words = vec![Word { text: "4".into(), rect: (72, 304, 12, 16), line: 0 }, Word { text: "te".into(), rect: (95, 304, 20, 16), line: 0 }];
+        let mut ps = vec![p.clone()];
+        emoji_words(&mut ps, &words, 700, 200);
+        assert_eq!(ps[0].en, p.en, "only on an Xbox with the fixes on");
+        xbox_pages::test_active(Some(true));
+        emoji_words(&mut ps, &words, 700, 200);
+        xbox_pages::test_active(None);
+        assert_eq!(ps[0].en, "sunt sub te rem ex dolore laboris");
     }
 
     #[test]

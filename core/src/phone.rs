@@ -1165,6 +1165,7 @@ fn read_screen_at(ocr: &Ocr, rgba: &[u8], fw: u32, fh: u32, screen: (u32, u32, u
         let area = (p.rect.0.saturating_sub(2), p.rect.1.saturating_sub(2), x1.saturating_sub(p.rect.0 - 2), p.rect.3 + lh + 4);
         p.emoji = crate::chat::emoji_in(rgba, fw, fh, area, p.look.bg, p.look.fg, lh);
     }
+    crate::fork::phone_fix::emoji_words(&mut out, &words, sx, sy); // fork: on an Xbox, an emoji read as a letter left out of the message (fork/phone_fix.rs)
     // (a line right under a chat's title, closer than a bubble ever starts — one scrolled up under the title bar,
     // cut in half by it: "services? Active duty?" read as "ACtjve 'f" — is no message to translate)
     if let Some(t) = out.iter().find(|p| p.title).map(|p| p.rect) {

@@ -335,7 +335,7 @@ mod tests {
             } },
             "covers": { "help": { "seq": 3 } },
             "screen": { "id": "gta6_pause", "title_en": "SETTINGS", "title_ar": "الإعدادات", "labels": [{ "en": "DISPLAY", "ar": "العرض", "selected": true }], "menu": [], "buttons": [{ "en": "Back", "ar": "رجوع", "icon": "data:image/png;base64,QUFB" }] },
-            "phone": { "screen": [0.3, 0.2, 0.2, 0.6], "pieces": [{ "ar": "هل سرقت الدراجة", "rect": [0.31, 0.3, 0.1, 0.05], "emoji": ["data:image/png;base64,QQ=="], "avatar": null }] },
+            "phone": { "screen": [0.3, 0.2, 0.2, 0.6], "pieces": [{ "ar": "رسالة للاختبار", "rect": [0.31, 0.3, 0.1, 0.05], "emoji": ["data:image/png;base64,QQ=="], "avatar": null }] },
         });
         let s = tv_summary(&state);
         assert_eq!(s["shown"]["help"]["icons_en"], 1);
