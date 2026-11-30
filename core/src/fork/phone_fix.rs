@@ -494,7 +494,7 @@ pub fn steady_box(found: Box4, now: Instant) -> Box4 {
 
 /// A light level of the stream back at the console's (the inverse of `xbox_pages::on_the_stream`, without its margin).
 fn on_the_console(level: u8) -> u8 {
-    ((level as f64 + 12.0) / 0.86).round().clamp(0.0, 255.0) as u8
+    super::tv_levels::on_the_console(level)
 }
 
 /// "#rrggbb" at the console's levels.

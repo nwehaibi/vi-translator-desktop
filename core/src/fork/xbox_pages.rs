@@ -113,6 +113,8 @@ pub fn carried_icons() -> bool {
 /// The script with the layer after it (the script's first lines — its version, the app version it needs — as
 /// they are).
 pub fn with_layer(script: &str) -> String {
+    // (the colours the script and the layer write as they are: drawn so on the TV, see tv_levels)
+    super::tv_levels::script_constants(&format!("{script}\n{LAYER}"));
     // (the layer's own fixes, on unless turned off for comparing: see `fixes`)
     format!("{script}\n;\nglobalThis.__fork_fixes = {};\n{LAYER}", !FIXES_OFF.load(Ordering::Relaxed))
 }

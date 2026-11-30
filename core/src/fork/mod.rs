@@ -37,5 +37,6 @@ pub mod phone_fix;
 pub mod presence;
 pub mod timeline;
 pub mod settings;
+pub mod tv_levels;
 pub mod tv_timing;
 pub mod xbox_pages;
