@@ -82,9 +82,53 @@
             const el = document.createElement("div");
             Object.assign(el.style, { position: "absolute", left: "0", top: "0", width: W + "px", height: H + "px" });
             areasEl.appendChild(el);
-            AS.renderScreen(el, L, [], state.profile_opts || {});
+            if (L.fork_kind === "vehicle") forkVehicle(el, L, W, H, state.profile_opts || {});
+            else AS.renderScreen(el, L, [], state.profile_opts || {});
           }
         }
+      }
+
+      // fork: a vehicle's card (this copy's fork/hud.rs), drawn again just left of the game's, as the game draws it: its
+      // name as the game writes it, each row's title and value translated, the value's coloured icon with it. Drawn
+      // once a row is translated. (No object spread here: the TVs' old browsers draw this page too.)
+      function forkVehicle(root, L, W, H, opts) {
+        const rows = (L.rows || []).filter(function (r) { return r.ar || r.value_ar; });
+        if (!rows.length || !L.rect) return;
+        const r = L.rect, n = (L.rows || []).length;
+        const rowH = (r.h * H) / (n + 1.6), fs = Math.max(10, rowH * 0.5), pad = H * 0.012;
+        const font = '"' + (opts.title_font || opts.text_font || "sans-serif") + '", sans-serif';
+        const card = document.createElement("div");
+        Object.assign(card.style, {
+          position: "absolute", top: r.y * H + "px", right: W - r.x * W + pad + "px", width: r.w * W + "px",
+          background: "rgba(36, 36, 44, 0.86)", borderRadius: H * 0.004 + "px", direction: "rtl", color: "#ffffff",
+          fontFamily: font, fontWeight: "700", fontSize: fs + "px", lineHeight: "1.2", overflow: "hidden",
+        });
+        const head = document.createElement("div");
+        Object.assign(head.style, { background: "rgba(84, 88, 118, 0.92)", padding: pad + "px", direction: "ltr", textAlign: "left", minHeight: rowH * 1.2 + "px" });
+        head.textContent = L.name || "";
+        card.appendChild(head);
+        (L.rows || []).forEach(function (x, i) {
+          const row = document.createElement("div");
+          Object.assign(row.style, { display: "flex", alignItems: "center", justifyContent: "space-between", padding: pad * 0.6 + "px " + pad + "px",
+            borderTop: i ? "1px solid rgba(255, 255, 255, 0.35)" : "none", minHeight: rowH * 0.8 + "px" });
+          const t = document.createElement("span");
+          t.textContent = x.ar || x.en;
+          const v = document.createElement("span");
+          Object.assign(v.style, { display: "flex", alignItems: "center", gap: pad * 0.6 + "px" });
+          const vt = document.createElement("span");
+          vt.textContent = x.value_ar || x.value_en;
+          v.appendChild(vt);
+          if (x.icon) {
+            const img = document.createElement("img");
+            img.src = x.icon;
+            Object.assign(img.style, { height: rowH * 0.7 + "px", width: rowH * 0.7 + "px", objectFit: "contain", display: "block" });
+            v.appendChild(img);
+          }
+          row.appendChild(t);
+          row.appendChild(v);
+          card.appendChild(row);
+        });
+        root.appendChild(card);
       }
 
       // A request the network dropped without a word (Wi-Fi) would wait forever and the page would stop:

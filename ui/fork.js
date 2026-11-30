@@ -38,6 +38,9 @@
       "The interaction prompts at the bottom right (GREET Ⓐ, TAUNT Ⓧ…)": "خيارات التفاعل أسفل اليمين (GREET Ⓐ وTAUNT Ⓧ…)",
       "Each prompt's Arabic just left of it, with its own button, while the subtitles are read as usual. On an Xbox only, with the game pages on Xbox.":
         "عربية كل خيار يسار الخيار مباشرة مع زره، والحوارات تُقرأ كالمعتاد. على Xbox فقط، مع تفعيل صفحات اللعبة على Xbox.",
+      "A vehicle's card (access, security, tracker…)": "بطاقة المركبة (الوصول، والأمان، والتتبع…)",
+      "The card shown over BACK when a vehicle is looked at: drawn again just left of the game's, its titles and values translated, the vehicle's name and its icons as the game has them.":
+        "البطاقة التي تظهر فوق BACK عند معاينة مركبة: تُرسم مرة أخرى يسار بطاقة اللعبة مباشرة، بعناوينها وقيمها مترجمة، واسم المركبة وأيقوناتها كما في اللعبة.",
       "Turn this copy's newest Xbox fixes off (to compare)": "تعطيل أحدث إصلاحات Xbox في هذه النسخة (للمقارنة)",
       "For a test only: the page's title, tabs and buttons kept while their picture is the same; a white button in a help line found at the stream's levels; a tab read wrong named by the ones beside it; the map's buttons with Xbox's own icons. Off (the usual): the fixes on.":
         "للاختبار فقط: إبقاء عنوان الصفحة وتبويباتها وأزرارها ما دامت صورتها لم تتغير، واكتشاف زر أبيض في سطر المساعدة بمستويات البث، وتسمية التبويب المقروء خطأً بجيرانه، وأيقونات Xbox النظيفة لأزرار الخريطة. مطفأ (المعتاد): الإصلاحات مفعّلة.",
@@ -418,7 +421,7 @@
     sec.id = "fork-xbox-pages";
     form.before(sec);
     sec.addEventListener("change", async (e) => {
-      const key = e.target.closest("#fork-xbox-pages-on") ? "xbox_pages" : e.target.closest("#fork-xbox-fixes-off") ? "xbox_fixes_off" : e.target.closest("#fork-xbox-prompts") ? "xbox_prompts" : null;
+      const key = e.target.closest("#fork-xbox-pages-on") ? "xbox_pages" : e.target.closest("#fork-xbox-fixes-off") ? "xbox_fixes_off" : e.target.closest("#fork-xbox-prompts") ? "xbox_prompts" : e.target.closest("#fork-xbox-vehicle") ? "xbox_vehicle" : null;
       if (!key) return;
       try {
         settings = await invoke("fork_settings_set", { value: { ...(settings || (await load()) || {}), [key]: e.target.checked } });
@@ -444,6 +447,8 @@
         <div class="small" id="fork-xbox-pages-now">${esc(on ? t("The source now is an Xbox: the layer is on with the switch.") : t("The source now isn't an Xbox: the pages as the original app reads them (the layer waits for an Xbox source)."))}</div>
         <label class="check look-sub"><input type="checkbox" id="fork-xbox-prompts" data-keep ${s.xbox_prompts ? "checked" : ""}/> ${esc(t("The interaction prompts at the bottom right (GREET Ⓐ, TAUNT Ⓧ…)"))}</label>
         <div class="muted small" style="margin:-6px 0 0">${esc(t("Each prompt's Arabic just left of it, with its own button, while the subtitles are read as usual. On an Xbox only, with the game pages on Xbox."))}</div>
+        <label class="check look-sub"><input type="checkbox" id="fork-xbox-vehicle" data-keep ${s.xbox_vehicle ? "checked" : ""}/> ${esc(t("A vehicle's card (access, security, tracker…)"))}</label>
+        <div class="muted small" style="margin:-6px 0 0">${esc(t("The card shown over BACK when a vehicle is looked at: drawn again just left of the game's, its titles and values translated, the vehicle's name and its icons as the game has them."))}</div>
         <label class="check look-sub"><input type="checkbox" id="fork-xbox-fixes-off" data-keep ${s.xbox_fixes_off ? "checked" : ""}/> ${esc(t("Turn this copy's newest Xbox fixes off (to compare)"))}</label>
         <div class="muted small" style="margin:-6px 0 0">${esc(t("For a test only: the page's title, tabs and buttons kept while their picture is the same; a white button in a help line found at the stream's levels; a tab read wrong named by the ones beside it; the map's buttons with Xbox's own icons. Off (the usual): the fixes on."))}</div>
       </div>`;

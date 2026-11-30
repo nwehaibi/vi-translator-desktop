@@ -11,6 +11,11 @@
 //! places change (the scene behind them moves all the time; the buttons don't), and translated like a page's words
 //! (the translation memory, the session's translations, else the translator: shown once it comes).
 //! While its switch (fork-settings.json: `xbox_prompts`) and this copy's Xbox fixes are on.
+//!
+//! And a vehicle's card (its own switch, `xbox_vehicle`): the box over the BACK prompt when a vehicle is looked at —
+//! its name (kept as the game writes it), rows of a title and a value ("ACCESS — KEY CLONER") each value with its
+//! coloured icon — drawn again beside the game's, translated, by this copy's own drawing in the TV page (the
+//! original's card draws a row's value as text or as icons, not both).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -23,6 +28,16 @@ use crate::frame::FrameData;
 use crate::ocr::{Crop, Ocr, Word};
 
 static PROMPTS_ON: AtomicBool = AtomicBool::new(false);
+static VEHICLE_ON: AtomicBool = AtomicBool::new(false);
+
+/// The vehicle card's switch (fork-settings.json: `xbox_vehicle`).
+pub fn set_vehicle(on: bool) {
+    VEHICLE_ON.store(on, Ordering::Relaxed);
+}
+
+fn vehicle_on() -> bool {
+    VEHICLE_ON.load(Ordering::Relaxed) && xbox_pages::fixes()
+}
 
 /// The switch (fork-settings.json: `xbox_prompts`).
 pub fn set_prompts(on: bool) {
@@ -52,9 +67,64 @@ struct State {
     read_at: Option<Instant>,
     prompts: Vec<Prompt>,
     layout: Option<Value>,
+    card: Option<Card>,
+    card_layout: Option<Value>,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { buttons: Vec::new(), read_at: None, prompts: Vec::new(), layout: None });
+static STATE: Mutex<State> = Mutex::new(State { buttons: Vec::new(), read_at: None, prompts: Vec::new(), layout: None, card: None, card_layout: None });
+
+/// A vehicle's card read: its name (kept as the game writes it), its rows (a title and its value, the value's icon cut
+/// from the frame), where it is (frame pixels).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Card {
+    pub name: String,
+    pub rows: Vec<(String, String, Option<String>)>,
+    pub rect: Box4,
+}
+
+/// A vehicle's card from the words read over the BACK button (frame pixels; `back`: the button): its name, the lines
+/// over its rows, and each row a title at its left and a value at its right — two groups of capitals with a wide gap
+/// between them, as the game draws "ACCESS ............ KEY CLONER". At least two rows, or none.
+pub fn card(words: &[Word], back: Box4) -> Option<(String, Vec<(String, String, Box4)>, Box4)> {
+    let caps = |t: &str| t.chars().any(char::is_alphabetic) && !t.chars().any(char::is_lowercase);
+    let mut ws: Vec<&Word> = words.iter().filter(|w| caps(&w.text) && w.rect.1 + w.rect.3 <= back.1).collect();
+    if ws.len() < 4 {
+        return None;
+    }
+    ws.sort_by_key(|w| w.rect.1 + w.rect.3 / 2);
+    let mut lines: Vec<Vec<&Word>> = Vec::new();
+    for w in ws {
+        match lines.last_mut() {
+            Some(l) if (w.rect.1 + w.rect.3 / 2).abs_diff(l[0].rect.1 + l[0].rect.3 / 2) * 2 <= l[0].rect.3 => l.push(w),
+            _ => lines.push(vec![w]),
+        }
+    }
+    let text = |ws: &[&Word]| ws.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
+    let mut rows = Vec::new();
+    let mut name: Vec<String> = Vec::new();
+    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+    for mut l in lines {
+        l.sort_by_key(|w| w.rect.0);
+        let h = l.iter().map(|w| w.rect.3).max().unwrap_or(1);
+        // (the widest gap between two words of the line: a row's title and value are far apart)
+        let gap = l.windows(2).enumerate().map(|(i, p)| (i, p[1].rect.0.saturating_sub(p[0].rect.0 + p[0].rect.2))).max_by_key(|g| g.1);
+        for w in &l {
+            (x0, y0, x1, y1) = (x0.min(w.rect.0), y0.min(w.rect.1), x1.max(w.rect.0 + w.rect.2), y1.max(w.rect.1 + w.rect.3));
+        }
+        match gap {
+            Some((i, g)) if g > h * 3 => {
+                let (a, b) = l.split_at(i + 1);
+                let r = b.last().map(|w| w.rect).unwrap_or_default();
+                rows.push((text(a), text(b), (b[0].rect.0, r.1, r.0 + r.2 - b[0].rect.0, r.3)));
+            }
+            // (a line with no gap before the rows: the vehicle's name, one or two lines)
+            _ if rows.is_empty() => name.push(text(&l)),
+            _ => {}
+        }
+    }
+    (rows.len() >= 2).then(|| (name.join(" "), rows, (x0, y0, x1 - x0, y1 - y0)))
+}
+
 
 /// The zone the prompts are in (frame pixels): the picture's bottom right.
 fn zone(w: u32, h: u32) -> Box4 {
@@ -188,21 +258,30 @@ fn button_png(f: &FrameData, b: Box4) -> Option<String> {
     crate::ocr::icon_png(&crop, (b.0 - x0, b.1 - y0, b.2, b.3), xbox_pages::icon_light(200))
 }
 
-/// The layout the TV page draws (a page's buttons, each beside its word), from the prompts and their Arabic.
+/// The layout the TV page draws (a page's buttons, each beside its word), from the prompts and their Arabic: the
+/// original's own `ScreenLayout`, so it has every part its drawing reads.
 fn layout(f: &FrameData, prompts: &[Prompt], arabic: &dyn Fn(&str) -> Option<String>) -> Option<Value> {
+    use crate::screens::{Button, Rect, ScreenLayout};
     let (w, h) = (f.w as f64, f.h as f64);
-    let frac = |r: Box4| json!({ "x": r.0 as f64 / w, "y": r.1 as f64 / h, "w": r.2 as f64 / w, "h": r.3 as f64 / h });
-    let buttons: Vec<Value> = prompts
+    let frac = |r: Box4| Rect { x: r.0 as f64 / w, y: r.1 as f64 / h, w: r.2 as f64 / w, h: r.3 as f64 / h };
+    let buttons: Vec<Button> = prompts
         .iter()
         .filter_map(|p| {
             let ar = arabic(&p.en)?;
-            Some(json!({
-                "en": p.en, "ar": ar, "fg": format!("#{:02x}{:02x}{:02x}", p.fg[0], p.fg[1], p.fg[2]),
-                "text_rect": frac(p.text), "icon_rect": frac(p.icon), "icon": p.png, "beside": true, "outline": true,
-            }))
+            Some(Button {
+                en: p.en.clone(),
+                ar,
+                icon: p.png.clone(),
+                icon_rect: Some(frac(p.icon)),
+                text_rect: frac(p.text),
+                fg: format!("#{:02x}{:02x}{:02x}", p.fg[0], p.fg[1], p.fg[2]),
+                beside: true,
+                outline: true,
+                ..Default::default()
+            })
         })
         .collect();
-    (!buttons.is_empty()).then(|| json!({ "id": "fork_prompts", "buttons": buttons, "menu": [], "labels": [], "cards": [] }))
+    (!buttons.is_empty()).then(|| serde_json::to_value(ScreenLayout { id: "fork_prompts".into(), buttons, ..Default::default() }).unwrap_or_default())
 }
 
 /// One pass of the reader: the prompts on this frame (`ocr` reads their words, when their buttons moved), their Arabic
@@ -244,12 +323,60 @@ pub fn step(f: &FrameData, ocr: &Ocr, known: &dyn Fn(&str) -> Option<String>, as
         }
     }
     s.layout = layout(f, &s.prompts, known);
+    // the vehicle's card, over the BACK button (read with the prompts, when the buttons moved)
+    if vehicle_on() {
+        if let Some(back) = s.prompts.iter().find(|p| p.en == "BACK").map(|p| p.icon) {
+            if s.card.is_none() || s.read_at.is_some_and(|t| t.elapsed() < Duration::from_millis(100)) {
+                let (x0, y0) = (f.w * 60 / 100, f.h * 55 / 100);
+                let (zw, zh) = ((back.0 + back.2 + 4).min(f.w) - x0, back.1.saturating_sub(y0));
+                let words: Vec<Word> = Crop::from_frame(&f.rgba, f.w, f.h, x0 as f64 / f.w as f64, y0 as f64 / f.h as f64, zw as f64 / f.w as f64, zh as f64 / f.h as f64)
+                    .and_then(|c| ocr.recognize(&c).ok())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|w| Word { rect: (w.rect.0 + x0, w.rect.1 + y0, w.rect.2, w.rect.3), ..w })
+                    .collect();
+                s.card = card(&words, back).map(|(name, rows, rect)| Card {
+                    name,
+                    rows: rows
+                        .into_iter()
+                        .map(|(t, v, vr)| {
+                            // (its icon: the shape right of the value, about a line and a half across)
+                            let side = vr.3 * 2;
+                            let icon = (vr.0 + vr.2 + vr.3 / 3, (vr.1 + vr.3 / 2).saturating_sub(side / 2), side, side);
+                            (t, v, button_png(f, icon))
+                        })
+                        .collect(),
+                    rect,
+                });
+            }
+        } else {
+            s.card = None;
+        }
+        s.card_layout = s.card.as_ref().map(|c| {
+            let (w, h) = (f.w as f64, f.h as f64);
+            for (t, v, _) in &c.rows {
+                for en in [t, v] {
+                    if known(en).is_none() {
+                        ask(en);
+                    }
+                }
+            }
+            json!({
+                "fork_kind": "vehicle", "id": "fork_vehicle", "name": c.name,
+                "rect": { "x": c.rect.0 as f64 / w, "y": c.rect.1 as f64 / h, "w": c.rect.2 as f64 / w, "h": c.rect.3 as f64 / h },
+                "rows": c.rows.iter().map(|(t, v, icon)| json!({ "en": t, "ar": known(t), "value_en": v, "value_ar": known(v), "icon": icon })).collect::<Vec<_>>(),
+            })
+        });
+    } else {
+        s.card = None;
+        s.card_layout = None;
+    }
 }
 
 /// The overlays for a TV's state (`state["fork_hud"]`: layouts the TV page draws as a page's, beside the subtitles).
 pub fn into_state(state: &mut Value) {
     let s = STATE.lock().unwrap();
-    let list: Vec<Value> = s.layout.iter().cloned().collect();
+    let list: Vec<Value> = s.layout.iter().chain(s.card_layout.iter()).cloned().collect();
     if !list.is_empty() {
         state["fork_hud"] = Value::Array(list);
     }
@@ -312,6 +439,25 @@ mod tests {
         assert_eq!(b.len(), 2);
         assert_eq!((b[0]["ar"].as_str(), b[0]["beside"].as_bool(), b[0]["outline"].as_bool()), (Some("ع GREET"), Some(true), Some(true)));
         xbox_pages::test_active(None);
+    }
+
+    #[test]
+    fn fork_a_vehicles_card_is_its_name_and_rows_of_a_title_and_a_value() {
+        // the card read over BACK (1080p, as in the user's own screenshot): the name on two lines, three rows
+        let w = |t: &str, x: u32, y: u32, ww: u32| Word { text: t.into(), rect: (x, y, ww, 18), line: 0 };
+        let words = vec![
+            w("GALLIVANTER", 1330, 760, 120), w("BALLER", 1330, 786, 70),
+            w("ACCESS", 1330, 835, 70), w("KEY", 1700, 835, 40), w("CLONER", 1745, 835, 75),
+            w("SECURITY", 1330, 880, 90), w("ALARMED", 1735, 880, 85),
+            w("TRACKER", 1330, 925, 85), w("STANDARD", 1725, 925, 95),
+            w("a", 1400, 700, 10),
+        ];
+        let (name, rows, rect) = card(&words, (1853, 1024, 27, 27)).expect("a card");
+        assert_eq!(name, "GALLIVANTER BALLER");
+        assert_eq!(rows.iter().map(|r| (r.0.as_str(), r.1.as_str())).collect::<Vec<_>>(), [("ACCESS", "KEY CLONER"), ("SECURITY", "ALARMED"), ("TRACKER", "STANDARD")]);
+        assert!(rect.0 == 1330 && rect.0 + rect.2 >= 1820);
+        // a single row (a line of text with a gap, over a BACK): no card
+        assert!(card(&words[2..5], (1853, 1024, 27, 27)).is_none());
     }
 
     #[test]

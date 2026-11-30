@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 fccd35faa463bdc85c8aa884c53bb7a70f95af2591f26b692823c46e107c6177): don't edit by hand -->
+<!-- Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 50d4e3d293053ac8905cdd4f03abe156425ab109a7e32fe899c162a9c4ed54e1): don't edit by hand -->
 <html lang="ar">
   <head>
     <meta charset="utf-8" />
@@ -127,7 +127,7 @@ function draw() {
           height: H + "px"
         });
         areasEl.appendChild(el);
-        AS.renderScreen(el, L, [], state.profile_opts || {});
+        if (L.fork_kind === "vehicle") forkVehicle(el, L, W, H, state.profile_opts || {});else AS.renderScreen(el, L, [], state.profile_opts || {});
       }
     } catch (err) {
       _iterator2.e(err);
@@ -135,6 +135,81 @@ function draw() {
       _iterator2.f();
     }
   }
+}
+function forkVehicle(root, L, W, H, opts) {
+  var rows = (L.rows || []).filter(function (r) {
+    return r.ar || r.value_ar;
+  });
+  if (!rows.length || !L.rect) return;
+  var r = L.rect,
+    n = (L.rows || []).length;
+  var rowH = r.h * H / (n + 1.6),
+    fs = Math.max(10, rowH * 0.5),
+    pad = H * 0.012;
+  var font = '"' + (opts.title_font || opts.text_font || "sans-serif") + '", sans-serif';
+  var card = document.createElement("div");
+  Object.assign(card.style, {
+    position: "absolute",
+    top: r.y * H + "px",
+    right: W - r.x * W + pad + "px",
+    width: r.w * W + "px",
+    background: "rgba(36, 36, 44, 0.86)",
+    borderRadius: H * 0.004 + "px",
+    direction: "rtl",
+    color: "#ffffff",
+    fontFamily: font,
+    fontWeight: "700",
+    fontSize: fs + "px",
+    lineHeight: "1.2",
+    overflow: "hidden"
+  });
+  var head = document.createElement("div");
+  Object.assign(head.style, {
+    background: "rgba(84, 88, 118, 0.92)",
+    padding: pad + "px",
+    direction: "ltr",
+    textAlign: "left",
+    minHeight: rowH * 1.2 + "px"
+  });
+  head.textContent = L.name || "";
+  card.appendChild(head);
+  (L.rows || []).forEach(function (x, i) {
+    var row = document.createElement("div");
+    Object.assign(row.style, {
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "space-between",
+      padding: pad * 0.6 + "px " + pad + "px",
+      borderTop: i ? "1px solid rgba(255, 255, 255, 0.35)" : "none",
+      minHeight: rowH * 0.8 + "px"
+    });
+    var t = document.createElement("span");
+    t.textContent = x.ar || x.en;
+    var v = document.createElement("span");
+    Object.assign(v.style, {
+      display: "flex",
+      alignItems: "center",
+      gap: pad * 0.6 + "px"
+    });
+    var vt = document.createElement("span");
+    vt.textContent = x.value_ar || x.value_en;
+    v.appendChild(vt);
+    if (x.icon) {
+      var img = document.createElement("img");
+      img.src = x.icon;
+      Object.assign(img.style, {
+        height: rowH * 0.7 + "px",
+        width: rowH * 0.7 + "px",
+        objectFit: "contain",
+        display: "block"
+      });
+      v.appendChild(img);
+    }
+    row.appendChild(t);
+    row.appendChild(v);
+    card.appendChild(row);
+  });
+  root.appendChild(card);
 }
 var timed = function timed(p, ms) {
   return Promise.race([p, new Promise(function (_, no) {

@@ -42,11 +42,13 @@ pub struct ForkSettings {
     /// On an Xbox: the game's interaction prompts at the bottom right ("GREET Ⓐ", "TAUNT Ⓧ") translated beside them
     /// (fork/hud.rs). Off: not looked for.
     pub xbox_prompts: bool,
+    /// On an Xbox: a vehicle's card (over BACK, when a vehicle is looked at) translated beside the game's (fork/hud.rs).
+    pub xbox_vehicle: bool,
 }
 
 impl Default for ForkSettings {
     fn default() -> Self {
-        Self { line_log: false, line_log_mb: 16, install_upstream_updates: false, xbox_picture_1080: false, xbox_pages: false, evidence: false, xbox_fixes_off: false, xbox_prompts: false }
+        Self { line_log: false, line_log_mb: 16, install_upstream_updates: false, xbox_picture_1080: false, xbox_pages: false, evidence: false, xbox_fixes_off: false, xbox_prompts: false, xbox_vehicle: false }
     }
 }
 
