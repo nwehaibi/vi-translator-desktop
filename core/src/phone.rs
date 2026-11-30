@@ -1154,6 +1154,7 @@ fn read_screen_at(ocr: &Ocr, rgba: &[u8], fw: u32, fh: u32, screen: (u32, u32, u
             p.avatar = None;
         }
     }
+    crate::fork::phone_fix::text_colours(&mut out, rgba, fw, fh); // fork: on an Xbox, a text's colour from its own ink, not its emoji's (fork/phone_fix.rs)
     // the emojis by each piece's text (the OCR skips them): after its words on its lines, or on a line
     // of their own under them; in a chat list's row, short of its mark at the end
     let lh = (sw / 20).max(8);

@@ -1177,7 +1177,7 @@ fn phone_probe(files: &[String], fixes: bool, marked: Option<PathBuf>) -> anyhow
         println!("photos {:?} stickers {:?}", read.photos, read.stickers);
         for (k, p) in read.pieces.iter().enumerate() {
             let uv = read.on_screen(p.rect).map(|v| v.map(|x| (x * 1000.0).round() / 1000.0));
-            println!("{k}: {}rect {:?} uv {:?} name {:?} emoji {:?} avatar {:?} en {:?}", if p.title { "TITLE " } else { "" }, p.rect, uv, p.name, p.emoji, p.avatar, p.en);
+            println!("{k}: {}rect {:?} uv {:?} name {:?} emoji {:?} avatar {:?} bg {:?} fg {:?} en {:?}", if p.title { "TITLE " } else { "" }, p.rect, uv, p.name, p.emoji, p.avatar, p.look.bg, p.look.fg, p.en);
         }
         let Some(dir) = &marked else { continue };
         std::fs::create_dir_all(dir)?;

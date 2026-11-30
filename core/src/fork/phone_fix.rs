@@ -294,6 +294,58 @@ pub fn tight_boxes(words: &mut [crate::ocr::Word], rgba: &[u8], fw: u32, fh: u32
     }
 }
 
+// ------------------------------------------------------------------------------------- a message's text colour
+
+/// A phone's pieces (frame pixels, as the original measured each one's look; before it looks for their emojis): the
+/// text's colour taken again from its neutral ink, when an emoji's took its place. The original takes the third of
+/// the ink furthest from the bubble: in a short message an emoji's darkest pixels are most of it — a dark grey text
+/// measured brown (128, 90, 49), and the emoji then went unfound, its pixels the "text's" colour; the Arabic drawn
+/// brown on the TV. Only a neutral bubble with a coloured text so measured, while most of its ink is neutral (a
+/// coloured text of its own — a link — stays as measured). Only on an Xbox with the fixes on.
+pub fn text_colours(pieces: &mut [Piece], rgba: &[u8], fw: u32, fh: u32) {
+    if !xbox_pages::fixes() {
+        return;
+    }
+    let sat = |p: [u8; 3]| (*p.iter().max().unwrap_or(&0) as i32) - (*p.iter().min().unwrap_or(&0) as i32);
+    let dist = |a: [u8; 3], b: [u8; 3]| (0..3).map(|c| (a[c] as i32 - b[c] as i32).abs()).max().unwrap_or(0);
+    for p in pieces.iter_mut().filter(|p| !p.title) {
+        let (bg, fg) = (p.look.bg, p.look.fg);
+        if sat(bg) > 45 || sat(fg) <= 45 {
+            continue;
+        }
+        let (x, y, w, h) = p.rect;
+        let (mut all, mut neutral): (u32, Vec<[u8; 3]>) = (0, Vec::new());
+        for yy in y..(y + h).min(fh) {
+            for xx in (x..(x + w).min(fw)).step_by(2) {
+                let i = ((yy * fw + xx) * 4) as usize;
+                let c = [rgba[i], rgba[i + 1], rgba[i + 2]];
+                if dist(c, bg) > 70 {
+                    all += 1;
+                    if sat(c) <= 45 {
+                        neutral.push(c);
+                    }
+                }
+            }
+        }
+        if neutral.len() < 20 || (neutral.len() as u32) * 10 < all * 4 {
+            continue;
+        }
+        // (as the original: the third furthest from the bubble, its median channel by channel)
+        neutral.sort_by_key(|c| std::cmp::Reverse(dist(*c, bg)));
+        neutral.truncate((neutral.len() / 3).max(1));
+        let mid = |k: usize| {
+            let mut v: Vec<u8> = neutral.iter().map(|c| c[k]).collect();
+            v.sort_unstable();
+            v[v.len() / 2]
+        };
+        let now = [mid(0), mid(1), mid(2)];
+        if std::env::var_os("VIT_DISK_DEBUG").is_some() {
+            eprintln!("[fork-colour] {:?}: text {fg:?} -> {now:?} ({} of {all} ink neutral)", p.rect, neutral.len() * 3);
+        }
+        p.look.fg = now;
+    }
+}
+
 // ------------------------------------------------------------------------------------- a steady size
 
 type Box4 = (u32, u32, u32, u32);
@@ -763,5 +815,63 @@ mod tests {
         drop_shapes(&mut shape);
         xbox_pages::test_active(None);
         assert_eq!(shape.len(), 6);
+    }
+
+    #[test]
+    fn fork_a_texts_colour_is_its_own_not_its_emojis() {
+        let (fw, fh) = (300u32, 120u32);
+        let mut rgba = vec![0u8; (fw * fh * 4) as usize];
+        let mut put = |x: u32, y: u32, c: [u8; 3]| {
+            let k = ((y * fw + x) * 4) as usize;
+            rgba[k..k + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+        };
+        for y in 0..fh {
+            for x in 0..fw {
+                put(x, y, [230, 214, 200]);
+            }
+        }
+        // a short message's two lines, grey (the stream softens thin letters: 120 from the bubble at most, where the
+        // emoji's brown is 180 — as measured, 103 and 133); an emoji at the second's end
+        for line in [20u32, 50] {
+            for x in (12..190).step_by(6) {
+                for y in line..line + 14 {
+                    put(x, y, [110, 100, 90]);
+                    put(x + 1, y, [110, 100, 90]);
+                }
+            }
+        }
+        for y in 45..71 {
+            for x in 200..226 {
+                put(x, y, if (x + y) % 2 == 0 { [120, 80, 20] } else { [180, 130, 30] });
+            }
+        }
+        let (rect, screen, lh) = ((10, 18, 230, 56), (0, 0, fw, fh), 23);
+        let area = (rect.0 - 2, rect.1 - 2, rect.2 + 4, rect.3 + lh + 4);
+        let sat = |c: [u8; 3]| *c.iter().max().unwrap() as i32 - *c.iter().min().unwrap() as i32;
+        let look = crate::phone::look_of(&rgba, fw, fh, rect, screen);
+        // (the original's: the emoji's colour taken for the text's, and the emoji then unfound)
+        assert!(sat(look.fg) > 45, "{:?}", look.fg);
+        assert!(crate::chat::emoji_in(&rgba, fw, fh, area, look.bg, look.fg, lh).is_empty());
+        let mut ps = vec![piece("lorem ipsum dolor", rect)];
+        ps[0].look = look.clone();
+        text_colours(&mut ps, &rgba, fw, fh);
+        assert_eq!(ps[0].look.fg, look.fg, "only on an Xbox with the fixes on");
+        xbox_pages::test_active(Some(true));
+        text_colours(&mut ps, &rgba, fw, fh);
+        assert_eq!(ps[0].look.fg, [110, 100, 90]);
+        assert_eq!(crate::chat::emoji_in(&rgba, fw, fh, area, ps[0].look.bg, ps[0].look.fg, lh).len(), 1);
+        // a text coloured all through (a link): as measured
+        let mut link = vec![piece("lorem ipsum", rect)];
+        link[0].look.bg = [230, 214, 200];
+        link[0].look.fg = [40, 90, 200];
+        let mut blue = vec![0u8; (fw * fh * 4) as usize];
+        for (k, px) in blue.chunks_mut(4).enumerate() {
+            let (x, y) = (k as u32 % fw, k as u32 / fw);
+            let ink = (20..34).contains(&y) && (12..190).contains(&x) && x % 6 < 2;
+            px.copy_from_slice(&if ink { [40, 90, 200, 255] } else { [230, 214, 200, 255] });
+        }
+        text_colours(&mut link, &blue, fw, fh);
+        xbox_pages::test_active(None);
+        assert_eq!(link[0].look.fg, [40, 90, 200]);
     }
 }
