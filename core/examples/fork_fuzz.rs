@@ -11,7 +11,7 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use vi_translator_core::fork::{evidence, hud, phone_fix, xbox_pages};
+use vi_translator_core::fork::{evidence, hud, phone_fix, presence, xbox_pages};
 use vi_translator_core::frame::FrameData;
 use vi_translator_core::ocr::{Ocr, RawWord, TextEngine, Word};
 use vi_translator_core::phone::{self, Piece};
@@ -358,6 +358,16 @@ fn main() {
                         let _ = phone_fix::steady_box(scr, std::time::Instant::now());
                     });
                 }
+                check("presence::text_in (the measurement log's unread-text finder)", &mut || {
+                    for centred in [false, true] {
+                        for _ in 0..3 {
+                            let r = [(below(1300) as f64 - 150.0) / 1000.0, (below(1300) as f64 - 150.0) / 1000.0, below(1200) as f64 / 1000.0, below(1200) as f64 / 1000.0];
+                            let _ = presence::text_in(f, r, centred);
+                        }
+                        let _ = presence::text_in(f, [0.1, 0.8, 0.8, 0.2], centred);
+                        let _ = presence::text_in(f, [0.0, 0.0, 1.0, 1.0], centred);
+                    }
+                });
                 check("evidence::region_diff", &mut || {
                     for _ in 0..3 {
                         let r = Rect { x: (below(1200) as f64 - 100.0) / 1000.0, y: (below(1200) as f64 - 100.0) / 1000.0, w: below(1100) as f64 / 1000.0, h: below(1100) as f64 / 1000.0 };
