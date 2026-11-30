@@ -271,7 +271,8 @@ fn find_screen_at(rgba: &[u8], fw: u32, fh: u32, light_from: i32, sure: bool) ->
                 let (r, g, b) = (rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32);
                 let (lo, hi) = (r.min(g).min(b), r.max(g).max(b));
                 // (lit enough, with little colour: see find_screen)
-                if lo >= light_from && hi - lo <= 30 {
+                // fork: (or a scene's colour cast, when looked for again so on an Xbox: fork/phone_fix.rs)
+                if lo >= light_from && hi - lo <= crate::fork::phone_fix::light_spread(hi) {
                     n += 1;
                 }
             }
@@ -965,6 +966,8 @@ fn read_screen_at(ocr: &Ocr, rgba: &[u8], fw: u32, fh: u32, screen: (u32, u32, u
             eprintln!("[word] {:?} line {} at {:?}", w.text, w.line, w.rect);
         }
     }
+    // fork: on an Xbox, shapes the reading took for words (a back arrow, a picture, the phone's edge) left out (fork/phone_fix.rs)
+    crate::fork::phone_fix::drop_shapes(&mut words);
     // (a line the screen's edge cuts — scrolled half out: "pln her riee from tho" — is no text to translate)
     let edge = 4;
     let mut out: Vec<Piece> = pieces(&words, crop.w, crop.h)

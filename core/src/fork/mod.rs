@@ -21,6 +21,8 @@
 //!   from an Xbox and its switch is on);
 //! - `page_keep`: on Xbox, a followed page's title, tabs and buttons kept from one read to the next while
 //!   their picture is the same (the original's own rule for the page's lines);
+//! - `phone_fix`: the phone on Xbox (found in a scene's colour cast, a steady size, its colours as the TV shows the
+//!   game, a message kept while it's on the screen);
 //! - `evidence`: evidence for the field tests (the state each TV is sent, a page's checks, the phone's pieces
 //!   as read, in the measurement log; a moment marked, its frames and states saved by the app).
 
@@ -29,6 +31,7 @@ pub mod cpu;
 pub mod evidence;
 pub mod linelog;
 pub mod page_keep;
+pub mod phone_fix;
 pub mod presence;
 pub mod timeline;
 pub mod settings;

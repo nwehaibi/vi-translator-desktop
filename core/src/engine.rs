@@ -1584,6 +1584,8 @@ impl Reader {
             if let (Some(f), Some(ocr)) = (frame, ocr_now) {
                 let found = if c.phone_text() {
                     crate::phone::find_screen(&f.rgba, f.w, f.h)
+                        // fork: on an Xbox, looked for again with the scene's colour cast allowed (fork/phone_fix.rs)
+                        .or_else(|| crate::fork::phone_fix::tinted(|| crate::phone::find_screen(&f.rgba, f.w, f.h)))
                         // (a short light part, a Snapmatic post's caption: a phone only with its buttons up)
                         .or_else(|| crate::phone::find_screen_unsure(&f.rgba, f.w, f.h).filter(|_| crate::phone::phone_buttons(&crate::phone::read_buttons(ocr, &f.rgba, f.w, f.h))))
                         // (where the screen is, steady: a frame finding less of it is the last place — the reading
@@ -1593,6 +1595,7 @@ impl Reader {
                             let prev = last.map(|(r, _)| r);
                             let fork_found = scr; // fork: measurement log (the box found, before it's made steady)
                             let scr = crate::phone::steady_screen(&mut last, scr, Instant::now());
+                            let scr = crate::fork::phone_fix::steady_box(scr, Instant::now()); // fork: on an Xbox, a steady size (fork/phone_fix.rs)
                             crate::fork::evidence::phone_box(fork_found, scr); // fork: measurement log (fork/evidence.rs)
                             // (the phone somewhere else now — turned to, walked with: its rows as read there, not
                             // the ones remembered from the last place, which came back as doubles)
@@ -1663,6 +1666,7 @@ impl Reader {
                         let uv = |r: (u32, u32, u32, u32)| quad_in.and_then(|q| crate::phone::on_screen(q, r));
                         // (steady from one read to the next: a misreading keeps the first reading, a missed piece stays a moment)
                         let pieces = crate::phone::steady(&mut ctx.live.phone_pieces.lock().unwrap(), read.pieces, scr, now);
+                        let pieces = crate::fork::phone_fix::keep_pieces(fr, f.w, f.h, scr, pieces); // fork: on an Xbox, a message kept while it's there (fork/phone_fix.rs)
                         let (w, h) = (f.w as f64, f.h as f64);
                         let frac = |r: (u32, u32, u32, u32)| [r.0 as f64 / w, r.1 as f64 / h, r.2 as f64 / w, r.3 as f64 / h];
                         let lang = c.target_lang.clone();
@@ -1955,6 +1959,7 @@ impl Reader {
                                 let gone = ctx.live.phone_seen.lock().unwrap().is_none_or(|t| now.saturating_duration_since(t) > Duration::from_millis(300));
                                 if gone && up.is_some() {
                                     crate::fork::evidence::phone_state(&serde_json::Value::Null, Vec::new()); // fork: measurement log (put away)
+                                    crate::fork::phone_fix::gone(); // fork: (nothing kept for the next phone)
                                     *up = None;
                                     *ctx.live.chat_read.lock().unwrap() = None;
                                     ctx.live.phone_active.store(false, std::sync::atomic::Ordering::Relaxed);
