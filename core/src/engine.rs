@@ -1979,6 +1979,28 @@ impl Reader {
                 }
                 keep
             });
+            // fork: on an Xbox, the game's interaction prompts translated beside them, with the subtitles (fork/hud.rs)
+            if let (Some(f), Some(ocr)) = (frame, ocr_now) {
+                let mut fork_asks: Vec<String> = Vec::new();
+                {
+                    let m = ctx.memory.lock().unwrap();
+                    let cache = ctx.live.menu_cache.lock().unwrap();
+                    let known = |en: &str| {
+                        screens::button_word(en)
+                            .or_else(|| screens::menu_word(en))
+                            .map(String::from)
+                            .or_else(|| cache.map.get(en).cloned())
+                            .or_else(|| m.get(en, &[], &[]).map(|(segs, _)| segs.iter().map(|s| s.0.as_str()).collect::<String>()).filter(|a| !a.trim().is_empty()))
+                    };
+                    crate::fork::hud::step(f.as_ref(), ocr, &known, &mut |en| fork_asks.push(en.to_string()), ctx.live.phone_active.load(std::sync::atomic::Ordering::Relaxed));
+                }
+                for en in fork_asks {
+                    if menu_asked.insert(en.clone()) {
+                        seq_counter += 1;
+                        let _ = jobs.send(Job { area: MENU_TEXT.into(), seq: seq_counter, en, phrases: Vec::new(), icons: Vec::new(), line_h: 0.0, en_start: Instant::now(), text_box: None, game_box: None, parts: Vec::new() });
+                    }
+                }
+            }
             crate::fork::linelog::stage("areas"); // fork: measurement log
             for area_cfg in c.areas.iter().filter(|a| a.enabled) {
                 // (an area whose lines stack up is read up to STACK_H above it too: see bottom_stack)

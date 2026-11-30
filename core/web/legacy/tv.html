@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 977709d5f498f49fbb6ffe1013e9856593743dcb6b3f987a5ec9f8981372ad99): don't edit by hand -->
+<!-- Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 fccd35faa463bdc85c8aa884c53bb7a70f95af2591f26b692823c46e107c6177): don't edit by hand -->
 <html lang="ar">
   <head>
     <meta charset="utf-8" />
@@ -111,6 +111,29 @@ function draw() {
     });
     areasEl.appendChild(ph);
     AS.renderPhone(ph, state.phone);
+  }
+  if (!state.screen && Array.isArray(state.fork_hud)) {
+    var _iterator2 = _createForOfIteratorHelper(state.fork_hud),
+      _step2;
+    try {
+      for (_iterator2.s(); !(_step2 = _iterator2.n()).done;) {
+        var L = _step2.value;
+        var el = document.createElement("div");
+        Object.assign(el.style, {
+          position: "absolute",
+          left: "0",
+          top: "0",
+          width: W + "px",
+          height: H + "px"
+        });
+        areasEl.appendChild(el);
+        AS.renderScreen(el, L, [], state.profile_opts || {});
+      }
+    } catch (err) {
+      _iterator2.e(err);
+    } finally {
+      _iterator2.f();
+    }
   }
 }
 var timed = function timed(p, ms) {

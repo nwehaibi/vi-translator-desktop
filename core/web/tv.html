@@ -75,6 +75,16 @@
           areasEl.appendChild(ph);
           AS.renderPhone(ph, state.phone);
         }
+        // fork: this copy's own overlays on an Xbox (its fork/hud.rs: the game's interaction prompts), each drawn as the
+        // original draws a page's buttons, beside the game's own, with the subtitles
+        if (!state.screen && Array.isArray(state.fork_hud)) {
+          for (const L of state.fork_hud) {
+            const el = document.createElement("div");
+            Object.assign(el.style, { position: "absolute", left: "0", top: "0", width: W + "px", height: H + "px" });
+            areasEl.appendChild(el);
+            AS.renderScreen(el, L, [], state.profile_opts || {});
+          }
+        }
       }
 
       // A request the network dropped without a word (Wi-Fi) would wait forever and the page would stop:

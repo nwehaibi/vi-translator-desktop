@@ -184,6 +184,7 @@ pub fn tv_state(cfg: &Mutex<Config>, live: &Live, mut s: TcpStream, token: &str,
     loop {
         let mut state = crate::live::overlay_state(cfg, live);
         crate::fork::phone_fix::tv_colours(&mut state); // fork: on an Xbox, the phone's colours as the TV shows the game (fork/phone_fix.rs)
+        crate::fork::hud::into_state(&mut state); // fork: on an Xbox, this copy's own overlays beside the subtitles (fork/hud.rs)
         let off = if live.tvs.is_local(token) { !cfg.lock().unwrap().device_overlays } else { !live.tvs.showing(token) };
         if off {
             state["overlays"] = serde_json::Value::Bool(false);

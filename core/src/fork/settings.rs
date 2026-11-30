@@ -39,11 +39,14 @@ pub struct ForkSettings {
     /// kept while their picture is the same; a white button in a help line found at the stream's levels; a selected tab
     /// read as another word named by its neighbours; the map's buttons with Xbox's own icons). Off: the fixes on.
     pub xbox_fixes_off: bool,
+    /// On an Xbox: the game's interaction prompts at the bottom right ("GREET Ⓐ", "TAUNT Ⓧ") translated beside them
+    /// (fork/hud.rs). Off: not looked for.
+    pub xbox_prompts: bool,
 }
 
 impl Default for ForkSettings {
     fn default() -> Self {
-        Self { line_log: false, line_log_mb: 16, install_upstream_updates: false, xbox_picture_1080: false, xbox_pages: false, evidence: false, xbox_fixes_off: false }
+        Self { line_log: false, line_log_mb: 16, install_upstream_updates: false, xbox_picture_1080: false, xbox_pages: false, evidence: false, xbox_fixes_off: false, xbox_prompts: false }
     }
 }
 
