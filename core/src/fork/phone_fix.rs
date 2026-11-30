@@ -35,68 +35,129 @@ use crate::phone::Piece;
 thread_local! {
     /// The original's search run again with a scene's colour cast allowed (see `tinted`).
     static TINT: Cell<bool> = const { Cell::new(false) };
-    /// When that search last found no phone (the reading's own thread: see `tinted`).
-    static TINT_MISS: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// The last light shaped like a phone under a cast (see `cast_phone`), whether a search found a phone in it, and
+    /// when (the reading's own thread: see `tinted_in`).
+    static TINT_LAST: Cell<Option<(Box4, bool, Instant)>> = const { Cell::new(None) };
 }
 
-/// How long after a search with a cast found no phone the next one waits: the search costs as much as the original's
-/// own (7 ms a 1080p frame, measured), and half the game's frames without a phone have light under a warm cast (30 of
-/// 56 of the user's). A phone brought up stays up for seconds; in a warm scene it's found a second late at most (in
-/// any other, by the original's own search at once).
-const TINT_AGAIN: Duration = Duration::from_millis(1000);
+/// How long a light shaped like a phone that a search found no phone in (a lit doorway, a pane) is not searched again
+/// while it stays where it is.
+const TINT_AGAIN: Duration = Duration::from_millis(2000);
 
-/// How far apart a light cell's channels can be (phone.rs `find_screen_at`): the original's 30, or a fifth of its
-/// brightest while `tinted` runs the search.
+/// How far apart a light cell's channels can be (phone.rs `find_screen_at`): the original's 30, or a third of its
+/// brightest while `tinted` runs the search (a warm cast of the user's chat 31 apart, a sunset's twice as warm 66).
 pub fn light_spread(hi: i32) -> i32 {
-    if TINT.with(Cell::get) { 30.max(hi / 5) } else { 30 }
+    if TINT.with(Cell::get) { 30.max(hi / 3) } else { 30 }
 }
 
-/// The original's search once more with a colour cast allowed (`tinted`), in a frame with light under a cast at all:
-/// the light pixels only a cast lets in (a fifth of the brightest channel apart, more than the original's 30), on a
-/// grid of every 8th pixel, a two-hundredth of them at least — a phone takes 3 % of the frame at least, its screen
-/// in a warm scene half such pixels and more (the user's chat: see FORK.md). A frame with too few (0.1 ms to look) is
-/// no search (7 ms a 1080p frame).
+/// A light in the frame shaped like a phone's screen under a colour cast (frame pixels), looked for cheaply on a grid
+/// of every 16th pixel (every 8th decided the same in all the user's pictures, at four times the reads), as the
+/// original looks for a screen (brighter lights first: 175, 150, 130, 115, 100): pixels
+/// lit and at most a third of their brightest channel apart, joined, as wide as an eighth to half the frame, at least
+/// as tall as wide, filled half and more, and a third of them and more apart by more than the original's 30 (a
+/// colourless one the original's own search looked at already). In the user's pictures: the phone in all four that
+/// need it (the console's, the user's own, a brighter and a twice warmer one), and something else in 3 of 51 with no
+/// phone.
+pub fn cast_phone(rgba: &[u8], fw: u32, fh: u32) -> Option<Box4> {
+    const STEP: u32 = 16;
+    let (gw, gh) = (fw / STEP, fh / STEP);
+    if gw < 16 || gh < 16 {
+        return None;
+    }
+    // (each grid point's darkest channel and its channels' spread, and whether that spread is a cast's)
+    let n = (gw * gh) as usize;
+    let (mut lo, mut ok, mut cast) = (vec![0u8; n], vec![false; n], vec![false; n]);
+    for gy in 0..gh {
+        for gx in 0..gw {
+            let i = (((gy * STEP) * fw + gx * STEP) * 4) as usize;
+            let (r, g, b) = (rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32);
+            let (l, h) = (r.min(g).min(b), r.max(g).max(b));
+            let k = (gy * gw + gx) as usize;
+            lo[k] = l as u8;
+            ok[k] = h - l <= 30.max(h / 3);
+            cast[k] = h - l > 30;
+        }
+    }
+    // (too few lit pixels under a cast for any such light: most frames, looked at no further)
+    if (0..n).filter(|&k| ok[k] && cast[k] && lo[k] >= 100).count() < 3 {
+        return None;
+    }
+    let mut seen = vec![false; n];
+    for t in [175u8, 150, 130, 115, 100] {
+        let lit = |k: usize| ok[k] && lo[k] >= t;
+        if (0..n).filter(|&k| lit(k)).count() < 10 {
+            continue;
+        }
+        seen.iter_mut().for_each(|s| *s = false);
+        for start in 0..n {
+            if seen[start] || !lit(start) {
+                continue;
+            }
+            seen[start] = true;
+            let mut stack = vec![start];
+            let (mut x0, mut y0, mut x1, mut y1, mut cells, mut casts) = (u32::MAX, u32::MAX, 0u32, 0u32, 0u32, 0u32);
+            while let Some(k) = stack.pop() {
+                let (x, y) = (k as u32 % gw, k as u32 / gw);
+                (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+                cells += 1;
+                casts += cast[k] as u32;
+                for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+                    let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                    if nx < 0 || ny < 0 || nx >= gw as i32 || ny >= gh as i32 {
+                        continue;
+                    }
+                    let j = (ny as u32 * gw + nx as u32) as usize;
+                    if !seen[j] && lit(j) {
+                        seen[j] = true;
+                        stack.push(j);
+                    }
+                }
+            }
+            let (bw, bh) = (x1 - x0 + 1, y1 - y0 + 1);
+            if cells >= 10 && bw * 8 >= gw && bw * 2 <= gw && bh >= bw && bh * 100 <= gh * 95 && cells * 2 >= bw * bh && casts * 10 >= cells * 3 {
+                return Some((x0 * STEP, y0 * STEP, bw * STEP, bh * STEP));
+            }
+        }
+    }
+    None
+}
+
+/// The original's search once more with a colour cast allowed (`tinted`), when the frame has a light shaped like a
+/// phone under a cast (`cast_phone`) — and not again for that light while it stays where it was a moment ago with no
+/// phone found in it. Most of the game's frames have none: no search (7 ms a 1080p frame), and no wait either — a phone
+/// brought up is looked for on the first frame it's there (a wait of a second after each search that found none kept
+/// the cost down before, a phone found up to a second late in a warm scene).
 pub fn tinted_in<T>(rgba: &[u8], fw: u32, fh: u32, find: impl FnOnce() -> Option<T>) -> Option<T> {
     if !xbox_pages::fixes() {
         return None;
     }
-    let (mut all, mut cast) = (0u32, 0u32);
-    for y in (0..fh).step_by(8) {
-        for x in (0..fw).step_by(8) {
-            let i = ((y * fw + x) * 4) as usize;
-            let (r, g, b) = (rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32);
-            let (lo, hi) = (r.min(g).min(b), r.max(g).max(b));
-            all += 1;
-            if lo >= 75 && hi - lo > 30 && hi - lo <= hi / 5 {
-                cast += 1;
-            }
-        }
-    }
-    if cast * 200 < all {
+    let Some(c) = cast_phone(rgba, fw, fh) else {
+        TINT_LAST.with(|l| l.set(None));
+        return None;
+    };
+    let near = |a: Box4, b: Box4| a.0.abs_diff(b.0) <= 32 && a.1.abs_diff(b.1) <= 32 && a.2.abs_diff(b.2) <= 32 && a.3.abs_diff(b.3) <= 32;
+    if TINT_LAST.with(Cell::get).is_some_and(|(b, found, at)| !found && near(b, c) && at.elapsed() < TINT_AGAIN) {
         return None;
     }
-    tinted(find)
+    let r = tinted(find);
+    TINT_LAST.with(|l| l.set(Some((c, r.is_some(), Instant::now()))));
+    r
 }
 
 /// A search with a cast now looked for again at once, whatever the last one found (frames read one by one, each on
 /// its own: the tools, not the reading).
 pub fn tint_afresh() {
-    TINT_MISS.with(|m| m.set(None));
+    TINT_LAST.with(|l| l.set(None));
 }
 
-/// The original's search (`find`) once more with a colour cast allowed: only on an Xbox with its fixes on, and not
-/// within `TINT_AGAIN` of one that found no phone.
+/// The original's search (`find`) once more with a colour cast allowed: only on an Xbox with its fixes on.
 pub fn tinted<T>(find: impl FnOnce() -> Option<T>) -> Option<T> {
     if !xbox_pages::fixes() {
-        return None;
-    }
-    if TINT_MISS.with(Cell::get).is_some_and(|t| t.elapsed() < TINT_AGAIN) {
         return None;
     }
     TINT.with(|t| t.set(true));
     let r = find();
     TINT.with(|t| t.set(false));
-    TINT_MISS.with(|m| m.set(if r.is_none() { Some(Instant::now()) } else { None }));
     r
 }
 
@@ -820,17 +881,51 @@ mod tests {
         assert_eq!(tinted(|| Some(light_spread(227))), None);
         assert_eq!(light_spread(227), 30);
         xbox_pages::test_active(Some(true));
-        assert_eq!(tinted(|| Some(light_spread(227))), Some(45));
+        assert_eq!(tinted(|| Some(light_spread(227))), Some(75));
         assert_eq!(light_spread(227), 30, "only while the search runs");
-        // found none: not looked for again for a moment (a phone found: looked for on every frame)
+        xbox_pages::test_active(None);
+    }
+
+    /// A dark frame (960 × 540) with a warm light shaped like a phone's screen at `at` (frame pixels), or none.
+    fn warm_frame(at: Option<Box4>) -> Vec<u8> {
+        let (w, h) = (960u32, 540u32);
+        let mut rgba = vec![0u8; (w * h * 4) as usize];
+        for (k, px) in rgba.chunks_mut(4).enumerate() {
+            let (x, y) = (k as u32 % w, k as u32 / w);
+            let inside = at.is_some_and(|r| x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3);
+            px.copy_from_slice(&if inside { [210, 178, 143, 255] } else { [60, 50, 45, 255] });
+        }
+        rgba
+    }
+
+    #[test]
+    fn fork_a_search_with_a_cast_only_where_a_phone_shaped_warm_light_is() {
+        xbox_pages::test_active(Some(true));
+        tint_afresh();
         let mut searched = 0;
-        assert_eq!(tinted(|| { searched += 1; None::<i32> }), None);
-        assert_eq!(tinted(|| { searched += 1; Some(1) }), None);
+        // (none: no search, no wait)
+        let none = warm_frame(None);
+        assert_eq!(tinted_in(&none, 960, 540, || { searched += 1; None::<i32> }), None);
+        assert_eq!(searched, 0);
+        // a phone-shaped light twice as warm as the user's chat (66 apart): looked in at once
+        let phone = warm_frame(Some((400, 100, 160, 260)));
+        assert_eq!(cast_phone(&phone, 960, 540).map(|b| (b.2, b.3)), Some((160, 256)));
+        assert_eq!(tinted_in(&phone, 960, 540, || { searched += 1; None::<i32> }), None);
         assert_eq!(searched, 1);
-        TINT_MISS.with(|m| m.set(Some(Instant::now() - TINT_AGAIN)));
-        assert_eq!(tinted(|| { searched += 1; Some(1) }), Some(1));
-        assert_eq!(tinted(|| { searched += 1; Some(2) }), Some(2));
+        // no phone found in it: the same light not searched again a moment on…
+        assert_eq!(tinted_in(&phone, 960, 540, || { searched += 1; Some(1) }), None);
+        assert_eq!(searched, 1);
+        // …but elsewhere, at once
+        let moved = warm_frame(Some((200, 150, 160, 260)));
+        assert_eq!(tinted_in(&moved, 960, 540, || { searched += 1; Some(2) }), Some(2));
+        assert_eq!(searched, 2);
+        // found: looked for on every frame
+        assert_eq!(tinted_in(&moved, 960, 540, || { searched += 1; Some(3) }), Some(3));
         assert_eq!(searched, 3);
+        // a wide warm light (a wall, the sky): no phone's shape, no search
+        let wall = warm_frame(Some((0, 0, 960, 200)));
+        assert!(cast_phone(&wall, 960, 540).is_none());
+        tint_afresh();
         xbox_pages::test_active(None);
     }
 

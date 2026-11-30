@@ -84,6 +84,11 @@ fn main() -> anyhow::Result<()> {
                 let alone = time(10, || {
                     let _ = phone::find_screen(&f.rgba, w, h);
                 });
+                let shaped = time(20, || {
+                    let _ = phone_fix::cast_phone(&f.rgba, w, h);
+                });
+                print!(" · a phone-shaped warm light looked for: {shaped:.0} µs ({})", if phone_fix::cast_phone(&f.rgba, w, h).is_some() { "one there" } else { "none" });
+                phone_fix::tint_afresh();
                 let (mut added, n) = (0.0, 50);
                 for _ in 0..n {
                     let t = Instant::now();
