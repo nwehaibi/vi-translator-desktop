@@ -56,32 +56,67 @@ pub fn tinted<T>(find: impl FnOnce() -> Option<T>) -> Option<T> {
 
 // ------------------------------------------------------------------------------------- shapes read as words
 
-/// A phone's screen read (phone.rs `read_screen_at`): the shapes the reading took for words — a letter or three over
-/// a box far taller than the text (the chat's "<" back arrow, its contact's picture and the phone's edge, each read as a
-/// letter or two 41, 42 and 68 px tall over text 15 px tall) — left out. They joined the title's line to the screen's top edge and
-/// to the first message under it, and the original's rule for a line its edge cuts dropped them both: no contact's
-/// name, no first message. Only on an Xbox with the fixes on.
+/// A phone's screen read (phone.rs `read_screen_at`): the shapes the reading took for words left out. Only on an
+/// Xbox with the fixes on.
+///
+/// - **A letter or three over a box far taller than its line's text, apart from any word:** the phone's corner, its
+///   contact's picture, the phone's edge — 41, 42 and 68 px tall over text 15 px tall, 47 px and more from the nearest
+///   word. They joined the title's line to the screen's top edge and to the first message under it, and the original's
+///   rule for a line its edge cuts dropped them both: no contact's name, no first message. (Its line's text: the words
+///   of three letters and more on the same line, else the screen's — a picture blurred, the reading gives a whole
+///   line's words a box two lines tall, and its short words are text like the rest; a short word beside an emoji has a
+///   box as tall as the emoji's, and a word beside it.)
+/// - **A "word" stretched far past its characters:** a bubble's or a card's edge the stream's compression made letters
+///   of — ten letters 316 px wide and 35 tall over the last message, seven 254 px wide under it, where a letter is 9 px
+///   and a line 15. They joined the message's lines and broke it in two. Every character counts (a "?" is as wide as
+///   a letter); a word's box as tall as it is stays (a title, its box taken with the picture beside it, is a title).
 pub fn drop_shapes(words: &mut Vec<crate::ocr::Word>) {
     if !xbox_pages::fixes() || words.len() < 3 {
         return;
     }
-    let mut hs: Vec<u32> = words.iter().filter(|w| w.text.chars().filter(|c| c.is_alphanumeric()).count() >= 3).map(|w| w.rect.3).collect();
-    if hs.len() < 3 {
+    let alnum = |w: &crate::ocr::Word| w.text.chars().filter(|c| c.is_alphanumeric()).count() as u32;
+    let median = |mut hs: Vec<u32>| -> Option<u32> {
+        hs.sort_unstable();
+        hs.get(hs.len() / 2).copied()
+    };
+    let all: Vec<u32> = words.iter().filter(|w| alnum(w) >= 3).map(|w| w.rect.3).collect();
+    if all.len() < 3 {
         return;
     }
-    hs.sort_unstable();
-    let lh = hs[hs.len() / 2].max(6);
-    words.retain(|w| {
-        let chars = w.text.chars().filter(|c| c.is_alphanumeric()).count() as u32;
-        // (a letter or three over a box far taller than the text: a picture, an arrow, the phone's edge)
-        let shape = chars <= 3 && w.rect.3 > lh * 2;
-        // (a "word" stretched far past its letters, or far taller than a line: a bubble's or a card's edge the stream's
-        // compression made letters of — ten letters 316 px wide and 35 tall over the last message, seven 254 px wide
-        // under it, where a letter is 9 px and a line 15: they joined the message's lines and broke it in two)
-        let stretched = chars >= 1 && w.rect.2 * 2 > chars * lh * 3;
-        let tall = w.rect.3 > lh * 2 && w.rect.3 > 24;
-        !(shape || stretched || tall)
-    });
+    let lh = median(all).unwrap_or(15).max(6);
+    let mut by_line: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
+    for w in words.iter().filter(|w| alnum(w) >= 3) {
+        by_line.entry(w.line).or_default().push(w.rect.3);
+    }
+    let line_h: std::collections::HashMap<u32, u32> = by_line.into_iter().filter_map(|(l, hs)| median(hs).map(|h| (l, h.max(lh)))).collect();
+    // (a word beside it on its line, less than a line's height away: a short word's box made tall by an emoji next to
+    // it is a word; the shapes stood apart, 47 px and more from any word)
+    let beside = |w: &crate::ocr::Word| {
+        words.iter().any(|o| {
+            !std::ptr::eq(o, w)
+                && alnum(o) >= 1
+                && o.rect.1 < w.rect.1 + w.rect.3
+                && w.rect.1 < o.rect.1 + o.rect.3
+                && (o.rect.0 + o.rect.2 + lh > w.rect.0 && w.rect.0 + w.rect.2 + lh > o.rect.0)
+        })
+    };
+    let debug = std::env::var_os("VIT_DISK_DEBUG").is_some();
+    let keep: Vec<bool> = words
+        .iter()
+        .map(|w| {
+            let chars = alnum(w);
+            let glyphs = w.text.chars().filter(|c| !c.is_whitespace()).count() as u32;
+            let own = line_h.get(&w.line).copied().unwrap_or(lh);
+            let shape = chars <= 3 && w.rect.3 > own * 2 && !beside(w);
+            let stretched = chars >= 1 && w.rect.2 * 2 > glyphs * lh * 3;
+            if debug && (shape || stretched) {
+                eprintln!("[fork-shape] {:?} at {:?} (line {lh}, its line {own}): shape {shape} stretched {stretched}", w.text, w.rect);
+            }
+            !(shape || stretched)
+        })
+        .collect();
+    let mut k = keep.iter();
+    words.retain(|_| *k.next().unwrap_or(&true));
 }
 
 /// A phone's pieces (frame pixels, after the original found each one's emojis): the letters the reading made of an
@@ -111,6 +146,151 @@ pub fn emoji_words(pieces: &mut [Piece], words: &[crate::ocr::Word], sx: u32, sy
                 p.en = kept.join(" ");
             }
         }
+    }
+}
+
+// ------------------------------------------------------------------------------------- words off the screen
+
+/// How far a point is in from a screen's sides, with corners `q` (top left, top right, bottom right, bottom left: the
+/// same frame as the point): the nearer of its distances to the left and right sides, below 0 outside. (Not the top
+/// and bottom: a chat's photo as wide as the screen can split its light in two, and the corners found are then those
+/// of one part — its sides still the screen's.)
+pub fn in_from_sides(q: [(f64, f64); 4], x: f64, y: f64) -> f64 {
+    [1usize, 3]
+        .iter()
+        .map(|&k| {
+            let (a, b) = (q[k], q[(k + 1) % 4]);
+            let len = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt().max(1.0);
+            // (the sides clockwise as the frame's rows go down: the inside on each one's right)
+            ((b.0 - a.0) * (y - a.1) - (b.1 - a.1) * (x - a.0)) / len
+        })
+        .fold(f64::MAX, f64::min)
+}
+
+/// A phone's screen read (`words` in the crop of `screen`; `q`: the screen's own corners, in the frame): the words off
+/// the screen itself, at its sides, left out. A phone held tilted is read in the box round it
+/// — upright, the box takes in the phone's frame and what's behind it at each side — and the reading made letters of
+/// them: on the title's line (the title then no title: no contact's name), between a message's words (two letters
+/// from the phone's frame in the middle of its line).
+/// The screen's own corners are the original's (`phone::screen_quad`, in the frame being read). Measured on the user's
+/// chat held at three angles and on the console's picture: those letters' middles were 6 px in from a side at most
+/// (most outside it), the screen's own words 22 px and more (its title 25, a message's line 45). A word of a letter
+/// or three stays while its middle is a line in from the sides, a longer one half a line.
+pub fn off_screen(words: &mut Vec<crate::ocr::Word>, q: [(f64, f64); 4], screen: Box4) {
+    let q = q.map(|(x, y)| (x - screen.0 as f64, y - screen.1 as f64));
+    let chars = |w: &crate::ocr::Word| w.text.chars().filter(|c| c.is_alphanumeric()).count();
+    let mut hs: Vec<u32> = words.iter().filter(|w| chars(w) >= 3).map(|w| w.rect.3).collect();
+    hs.sort_unstable();
+    let lh = hs.get(hs.len() / 2).copied().unwrap_or(15).clamp(6, 60) as f64;
+    let debug = std::env::var_os("VIT_DISK_DEBUG").is_some();
+    words.retain(|w| {
+        let d = in_from_sides(q, w.rect.0 as f64 + w.rect.2 as f64 / 2.0, w.rect.1 as f64 + w.rect.3 as f64 / 2.0);
+        let need = if chars(w) <= 3 { lh } else { lh / 2.0 };
+        if debug {
+            eprintln!("[fork-inside] {:?} {d:.1} (line {lh}, needs {need})", w.text);
+        }
+        d >= need
+    });
+}
+
+/// A phone's screen read (phone.rs `read_screen_at`; `words` in the crop of `screen`, the box round the screen in
+/// `rgba`, the frame being read), on a screen with its own corners: the shapes read as words left out (`drop_shapes`),
+/// the words off the screen (`off_screen`), and a word alone on its line given the box of its own letters
+/// (`tight_boxes`). Only on an Xbox with the fixes on.
+pub fn screen_words(words: &mut Vec<crate::ocr::Word>, rgba: &[u8], fw: u32, fh: u32, screen: Box4) {
+    if !xbox_pages::fixes() || words.is_empty() {
+        return;
+    }
+    // (a screen with its own corners only — a phone's shape: a light sign or a doorway taken for a screen has none,
+    // and its words are left as the original reads them. On one such, in the user's pictures, the words left once
+    // its stretched letters went made a title: a chat, the original's own check for a phone, where there was none)
+    let Some(q) = crate::phone::screen_quad(rgba, fw, fh, screen) else { return };
+    drop_shapes(words);
+    off_screen(words, q, screen);
+    tight_boxes(words, rgba, fw, fh, screen);
+}
+
+/// The rows of a box's letters (frame pixels): the rows unlike the box's own colour (its pixels' median: mostly the
+/// background), the run of them with the most such pixels (gaps of two rows within it), with a row round it. None
+/// when the box has no such run, or its run is the whole box.
+pub fn letters_rows(rgba: &[u8], fw: u32, fh: u32, b: Box4) -> Option<(u32, u32)> {
+    let (x0, y0) = (b.0.min(fw), b.1.min(fh));
+    let (x1, y1) = ((b.0 + b.2).min(fw), (b.1 + b.3).min(fh));
+    if x1 <= x0 + 2 || y1 <= y0 + 4 {
+        return None;
+    }
+    let lum = |x: u32, y: u32| {
+        let i = ((y * fw + x) * 4) as usize;
+        (rgba[i] as i32 * 3 + rgba[i + 1] as i32 * 6 + rgba[i + 2] as i32) / 10
+    };
+    let mut all: Vec<i32> = Vec::with_capacity(((x1 - x0) * (y1 - y0)) as usize);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            all.push(lum(x, y));
+        }
+    }
+    all.sort_unstable();
+    let bg = all[all.len() / 2];
+    let least = 2.max((x1 - x0) / 30);
+    let ink: Vec<u32> = (y0..y1).map(|y| (x0..x1).filter(|&x| (lum(x, y) - bg).abs() > 40).count() as u32).collect();
+    // (runs of rows with letters in them, a gap of two rows bridged: the best, by its pixels)
+    let mut best: Option<(u32, u32, u32)> = None; // (first row, last row, pixels)
+    let mut run: Option<(u32, u32, u32)> = None;
+    for (i, &n) in ink.iter().enumerate() {
+        let i = i as u32;
+        if n >= least {
+            run = Some(match run {
+                Some((a, last, sum)) if i <= last + 3 => (a, i, sum + n),
+                Some(r) => {
+                    if best.is_none_or(|bb| r.2 > bb.2) {
+                        best = Some(r);
+                    }
+                    (i, i, n)
+                }
+                None => (i, i, n),
+            });
+        }
+    }
+    if let Some(r) = run {
+        if best.is_none_or(|bb| r.2 > bb.2) {
+            best = Some(r);
+        }
+    }
+    let (a, z, _) = best?;
+    let (a, z) = (a.saturating_sub(1), (z + 1).min(y1 - y0 - 1));
+    if a == 0 && z + 1 >= y1 - y0 {
+        return None;
+    }
+    Some((y0 + a, z - a + 1))
+}
+
+/// A word alone on its line (the only one of three letters and more: a chat's title, a contact's name) given the box
+/// of its own letters, when the reading's box for it is far taller: the title's box taken down to the header's lower
+/// edge (47 px over letters 14 tall in the console's picture) left 9 px between it and the first message, under the
+/// original's gap for a new piece, and the title went as the message's name — the chat no chat, its phone not shown.
+/// Its middle as the letters', its sides as read. (Only boxes over twice as tall as the letters' rows, and letters two
+/// thirds of a line's height to two lines: not a picture with a word on it, not a sliver.)
+pub fn tight_boxes(words: &mut [crate::ocr::Word], rgba: &[u8], fw: u32, fh: u32, screen: Box4) {
+    let long = |w: &crate::ocr::Word| w.text.chars().filter(|c| c.is_alphanumeric()).count() >= 3;
+    let mut hs: Vec<u32> = words.iter().filter(|w| long(w)).map(|w| w.rect.3).collect();
+    hs.sort_unstable();
+    let Some(&lh) = hs.get(hs.len() / 2) else { return };
+    let mut per_line: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+    for w in words.iter().filter(|w| long(w)) {
+        *per_line.entry(w.line).or_default() += 1;
+    }
+    let debug = std::env::var_os("VIT_DISK_DEBUG").is_some();
+    for w in words.iter_mut().filter(|w| long(w) && per_line.get(&w.line) == Some(&1)) {
+        let frame_box = (w.rect.0 + screen.0, w.rect.1 + screen.1, w.rect.2, w.rect.3);
+        let Some((y, h)) = letters_rows(rgba, fw, fh, frame_box) else { continue };
+        if h * 2 > w.rect.3 || h * 3 < lh * 2 || h > lh * 2 {
+            continue;
+        }
+        if debug {
+            eprintln!("[fork-tight] {:?} at {:?}: rows {} to {}", w.text, w.rect, y - screen.1, y - screen.1 + h);
+        }
+        w.rect.1 = y - screen.1;
+        w.rect.3 = h;
     }
 }
 
@@ -449,5 +629,139 @@ mod tests {
         assert_eq!(tinted(|| Some(light_spread(227))), Some(45));
         assert_eq!(light_spread(227), 30, "only while the search runs");
         xbox_pages::test_active(None);
+    }
+
+    /// A frame (w × h) of a dark scene with a phone's light screen in it (`screen`, frame pixels), dark marks in it
+    /// where `marks` are (frame pixels: letters' rows, a bubble's text).
+    fn phone_frame(w: u32, h: u32, screen: Box4, marks: &[Box4]) -> Vec<u8> {
+        let mut rgba = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let inside = x >= screen.0 && x < screen.0 + screen.2 && y >= screen.1 && y < screen.1 + screen.3;
+                let mark = marks.iter().any(|m| x >= m.0 && x < m.0 + m.2 && y >= m.1 && y < m.1 + m.3 && (x + y) % 3 != 0);
+                let v = if mark { 40 } else if inside { 225 } else { 45 };
+                let k = ((y * w + x) * 4) as usize;
+                rgba[k..k + 4].copy_from_slice(&[v, v, v, 255]);
+            }
+        }
+        rgba
+    }
+
+    fn word(t: &str, rect: Box4, line: u32) -> crate::ocr::Word {
+        crate::ocr::Word { text: t.into(), rect, line }
+    }
+
+    fn view(ws: &[crate::ocr::Word]) -> Vec<(String, Box4, u32)> {
+        ws.iter().map(|w| (w.text.clone(), w.rect, w.line)).collect()
+    }
+
+    #[test]
+    fn fork_a_point_in_from_a_screens_sides() {
+        // a screen slanted as a phone held in the hand is: its left side from (100, 60) down to (80, 340)
+        let q = [(100.0, 60.0), (260.0, 60.0), (240.0, 340.0), (80.0, 340.0)];
+        assert!((in_from_sides(q, 150.0, 200.0) - 59.9).abs() < 0.5, "{}", in_from_sides(q, 150.0, 200.0));
+        assert!(in_from_sides(q, 85.0, 70.0) < 0.0, "off the screen at its left");
+        // (above or under it, its sides' own measure: a photo as wide as the screen can split its light in two)
+        assert!(in_from_sides(q, 180.0, 20.0) > 50.0);
+    }
+
+    #[test]
+    fn fork_the_words_off_a_tilted_phones_screen_are_left_out() {
+        // the box round the screen (as the screen of a phone held tilted is read, upright: the phone's frame at its sides)
+        let (fw, fh) = (400u32, 400u32);
+        let light = (100, 60, 160, 280);
+        let rgba = phone_frame(fw, fh, light, &[]);
+        let screen = (80, 50, 200, 300);
+        let mut words = vec![
+            word("Contact", (60, 22, 52, 15), 0),
+            // (the phone's frame read as letters, in the box at the screen's left: 6 px out and 4 px in)
+            word("ae", (8, 101, 20, 15), 1),
+            word("Lorem", (44, 101, 40, 15), 1),
+            word("ipsum", (88, 101, 40, 15), 1),
+            word("fy", (20, 130, 12, 15), 2),
+            word("dolor", (44, 130, 40, 15), 2),
+        ];
+        let before = view(&words);
+        let texts = |ws: &[crate::ocr::Word]| crate::phone::pieces(ws, screen.2, screen.3).into_iter().map(|p| p.en).collect::<Vec<_>>();
+        // (the original's: the frame's letters in the message)
+        assert!(texts(&words).iter().any(|t| t.contains("ae Lorem")), "{:?}", texts(&words));
+        screen_words(&mut words, &rgba, fw, fh, screen);
+        assert_eq!(view(&words), before, "only on an Xbox with the fixes on");
+        xbox_pages::test_active(Some(true));
+        screen_words(&mut words, &rgba, fw, fh, screen);
+        assert_eq!(words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), ["Contact", "Lorem", "ipsum", "dolor"]);
+        assert!(texts(&words).iter().any(|t| t.starts_with("Lorem ipsum")), "{:?}", texts(&words));
+        // a screen with no corners of its own (a light sign, a doorway taken for one): its words as the original reads them
+        let flat = vec![200u8; (fw * fh * 4) as usize];
+        let mut on_a_sign: Vec<crate::ocr::Word> = before.iter().map(|(t, r, l)| word(t, *r, *l)).collect();
+        screen_words(&mut on_a_sign, &flat, fw, fh, screen);
+        xbox_pages::test_active(None);
+        assert_eq!(view(&on_a_sign), before);
+    }
+
+    #[test]
+    fn fork_a_lone_words_box_taken_down_to_its_header_is_its_letters() {
+        let (fw, fh) = (400u32, 400u32);
+        let light = (100, 60, 160, 280);
+        let screen = (100, 60, 160, 280);
+        // the title's letters at rows 76 to 89 (frame pixels); the reading's box for it from 70 down to 117, the
+        // header's lower edge, 9 px over the first message's line at 126
+        let rgba = phone_frame(fw, fh, light, &[(160, 76, 40, 14), (120, 126, 120, 15), (120, 150, 120, 15)]);
+        let mut words = vec![
+            word("Contact", (60, 10, 40, 47), 0),
+            word("Lorem", (20, 66, 50, 15), 1),
+            word("ipsum", (74, 66, 50, 15), 1),
+            word("dolor", (20, 90, 50, 15), 2),
+            word("magna", (74, 90, 50, 15), 2),
+        ];
+        let lines = |ws: &[crate::ocr::Word]| ws.iter().map(|w| (w.rect.1, w.rect.3)).collect::<Vec<_>>();
+        let before = lines(&words);
+        // (the original's: the title taken as the first message's name, no chat's title)
+        let original = crate::phone::pieces(&words, screen.2, screen.3);
+        assert!(!original.iter().any(|p| p.title), "{:?}", original.iter().map(|p| (p.title, p.en.as_str(), p.name.as_deref())).collect::<Vec<_>>());
+        xbox_pages::test_active(Some(true));
+        screen_words(&mut words, &rgba, fw, fh, screen);
+        xbox_pages::test_active(None);
+        // the title: its letters' rows, a row round them; the words on lines of their own unchanged
+        let (y, h) = (words[0].rect.1, words[0].rect.3);
+        assert!((14..=16).contains(&y) && (14..=18).contains(&h), "{:?}", words[0].rect);
+        assert_eq!(lines(&words)[1..], before[1..]);
+        // the original's pieces now: the title its own piece, over the first message
+        let ps = crate::phone::pieces(&words, screen.2, screen.3);
+        assert!(ps[0].title && ps[0].en == "Contact", "{:?}", ps.iter().map(|p| (p.title, p.en.as_str())).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn fork_a_short_word_by_an_emoji_or_on_a_blurred_line_is_a_word() {
+        xbox_pages::test_active(Some(true));
+        // a blurred line: the reading's boxes for all its words two lines tall
+        let mut blurred = vec![
+            word("Lorem", (20, 10, 50, 15), 0),
+            word("ipsum", (74, 10, 50, 15), 0),
+            word("dolor", (128, 10, 50, 15), 0),
+            word("Ut", (20, 40, 20, 39), 1),
+            word("enim", (44, 40, 40, 39), 1),
+            word("ad", (88, 40, 20, 39), 1),
+            word("minim", (112, 40, 50, 39), 1),
+        ];
+        drop_shapes(&mut blurred);
+        assert_eq!(blurred.len(), 7, "{:?}", view(&blurred));
+        // a short word's box as tall as the emoji beside it, a word 8 px after it; and a word's "??" counted
+        let mut by_emoji = vec![
+            word("Lorem", (20, 10, 50, 15), 0),
+            word("ipsum", (74, 10, 50, 15), 0),
+            word("dolor", (128, 10, 50, 15), 0),
+            word("ut", (20, 34, 14, 31), 1),
+            word("sit", (42, 40, 24, 15), 1),
+            word("ad??", (70, 40, 37, 15), 1),
+        ];
+        drop_shapes(&mut by_emoji);
+        assert_eq!(by_emoji.len(), 6, "{:?}", view(&by_emoji));
+        // and a shape: a letter or two as tall, apart from any word
+        let mut shape = by_emoji.clone();
+        shape.push(word("os", (300, 0, 14, 42), 0));
+        drop_shapes(&mut shape);
+        xbox_pages::test_active(None);
+        assert_eq!(shape.len(), 6);
     }
 }

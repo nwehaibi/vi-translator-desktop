@@ -966,8 +966,9 @@ fn read_screen_at(ocr: &Ocr, rgba: &[u8], fw: u32, fh: u32, screen: (u32, u32, u
             eprintln!("[word] {:?} line {} at {:?}", w.text, w.line, w.rect);
         }
     }
-    // fork: on an Xbox, shapes the reading took for words (a back arrow, a picture, the phone's edge) left out (fork/phone_fix.rs)
-    crate::fork::phone_fix::drop_shapes(&mut words);
+    // fork: on an Xbox, the shapes the reading took for words, the words off the screen itself (a tilted phone's
+    // frame, what's behind it) left out, a lone word's box its letters' (fork/phone_fix.rs)
+    crate::fork::phone_fix::screen_words(&mut words, rgba, fw, fh, screen);
     // (a line the screen's edge cuts — scrolled half out: "pln her riee from tho" — is no text to translate)
     let edge = 4;
     let mut out: Vec<Piece> = pieces(&words, crop.w, crop.h)

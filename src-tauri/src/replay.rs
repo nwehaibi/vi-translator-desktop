@@ -109,6 +109,14 @@ pub fn cli(args: &[String]) -> Option<i32> {
             eprintln!("\n→ {}\n→ {}\n→ {}", a.display(), j.display(), c.display());
         })));
     }
+    if args.iter().any(|a| a == "--fork-phone") {
+        let files: Vec<String> = args.iter().skip_while(|a| *a != "--fork-phone").skip(1).filter(|a| a.ends_with(".png") || a.ends_with(".jpg")).cloned().collect();
+        if files.is_empty() {
+            eprintln!("usage: --fork-phone <frame.png|jpg>... [--fixes on|off] [--marked <dir>]");
+            return Some(2);
+        }
+        return Some(finish(phone_probe(&files, opt("--fixes").is_none_or(|v| v == "on"), opt("--marked").map(PathBuf::from))));
+    }
     if let Some(video) = opt("--gold-draft") {
         let Some(out) = opt("--out") else {
             eprintln!("usage: --gold-draft <video> --out draft.json [--fps 10]");
@@ -1136,6 +1144,72 @@ fn gold_draft(video: &str, out: &Path, fps: f64) -> anyhow::Result<()> {
 
 /// The lines read in an area of a frame, as the reading takes them (stacked areas line by line), without
 /// the reading's own filters: a short line ("No.") is kept for the reference.
+/// `--fork-phone <frames>… [--fixes on|off] [--marked <dir>]`: GTA VI's phone read in saved frames as the engine
+/// reads it, with this copy's Xbox fixes on (the default) or off, for comparing: the box found, the screen's corners,
+/// its turn, and each piece (its place on the screen, its text, its emojis). `--marked`: each frame's phone, as read
+/// (upright when turned), with its corners and pieces marked. Nothing is translated or kept but those pictures.
+fn phone_probe(files: &[String], fixes: bool, marked: Option<PathBuf>) -> anyhow::Result<()> {
+    use vi_translator_core::fork::{phone_fix, xbox_pages};
+    use vi_translator_core::phone;
+    if fixes {
+        xbox_pages::set_switch(true);
+        xbox_pages::follow("xbox:probe");
+    }
+    Ocr::init_thread();
+    let ocr = Ocr::new()?;
+    for file in files {
+        let img = image::open(file)?.to_rgba8();
+        let (w, h) = img.dimensions();
+        let rgba = img.as_raw();
+        println!("== {file} {w}x{h} fixes {}", if fixes { "on" } else { "off" });
+        let t = Instant::now();
+        let found = phone::find_screen(rgba, w, h).or_else(|| phone_fix::tinted(|| phone::find_screen(rgba, w, h)));
+        let Some(scr) = found else {
+            println!("no screen ({} ms)", t.elapsed().as_millis());
+            continue;
+        };
+        let read = phone::read_screen_any(&ocr, rgba, w, h, scr);
+        let ms = t.elapsed().as_millis();
+        let r = |q: [(f64, f64); 4]| q.map(|(x, y)| (x.round() as i32, y.round() as i32));
+        println!("screen {scr:?} turn {:.2} upright {} own {:?} ({ms} ms)", read.angle, read.upright.is_some(), read.screen);
+        println!("quad {:?}", read.quad.map(r));
+        println!("quad_in_pieces {:?}", read.quad_in_pieces.map(r));
+        println!("photos {:?} stickers {:?}", read.photos, read.stickers);
+        for (k, p) in read.pieces.iter().enumerate() {
+            let uv = read.on_screen(p.rect).map(|v| v.map(|x| (x * 1000.0).round() / 1000.0));
+            println!("{k}: {}rect {:?} uv {:?} name {:?} emoji {:?} avatar {:?} en {:?}", if p.title { "TITLE " } else { "" }, p.rect, uv, p.name, p.emoji, p.avatar, p.en);
+        }
+        let Some(dir) = &marked else { continue };
+        std::fs::create_dir_all(dir)?;
+        let mut m = read.upright.clone().and_then(|u| image::RgbaImage::from_raw(w, h, u)).unwrap_or_else(|| img.clone());
+        let mut dot = |x: f64, y: f64, c: [u8; 4]| {
+            for dy in -3i32..=3 {
+                for dx in -3i32..=3 {
+                    let (xx, yy) = (x as i32 + dx, y as i32 + dy);
+                    if xx >= 0 && yy >= 0 && (xx as u32) < w && (yy as u32) < h {
+                        m.put_pixel(xx as u32, yy as u32, image::Rgba(c));
+                    }
+                }
+            }
+        };
+        for (x, y) in read.quad_in_pieces.unwrap_or_default() {
+            dot(x, y, [255, 0, 255, 255]);
+        }
+        for p in &read.pieces {
+            dot(p.rect.0 as f64, p.rect.1 as f64, [255, 0, 0, 255]);
+            dot((p.rect.0 + p.rect.2) as f64, (p.rect.1 + p.rect.3) as f64, [255, 0, 0, 255]);
+            for e in &p.emoji {
+                dot((e.0 + e.2 / 2) as f64, (e.1 + e.3 / 2) as f64, [0, 200, 0, 255]);
+            }
+        }
+        let name = Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or("frame").to_string();
+        let (x0, y0) = (scr.0.saturating_sub(scr.2 / 6), scr.1.saturating_sub(scr.3 / 10));
+        let (x1, y1) = ((scr.0 + scr.2 + scr.2 / 6).min(w), (scr.1 + scr.3 + scr.3 / 10).min(h));
+        image::imageops::crop_imm(&m, x0, y0, x1 - x0, y1 - y0).to_image().save(dir.join(format!("{name}_{}.png", if fixes { "on" } else { "off" })))?;
+    }
+    Ok(())
+}
+
 fn read_lines(ocr: &Ocr, cfg: &Config, area: &config::Area, frame: &[u8], w: u32, h: u32) -> Vec<String> {
     let join = |words: &[ocr::Word]| ocr::fix_contractions(&words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" "));
     let letters = |t: &str| t.chars().any(|c| c.is_alphabetic());
