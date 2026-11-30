@@ -308,8 +308,10 @@ pub fn prompts(f: &FrameData, buttons: &[Box4], words: &[Word]) -> Vec<Prompt> {
         let text = (x0, y0, x1 - x0, y1 - y0);
         // the word's colour: its light ink (white, or a greyed-out prompt's grey), at the console's levels
         let mut ink: Vec<u8> = Vec::new();
-        for y in (text.1..text.1 + text.3).step_by(2) {
-            for x in (text.0..text.0 + text.2).step_by(2) {
+        // (within the frame: the reading's boxes are a pixel taller than the letters, past the picture's edge at its
+        // bottom — read there, the reading's thread went down)
+        for y in (text.1..(text.1 + text.3).min(f.h)).step_by(2) {
+            for x in (text.0..(text.0 + text.2).min(f.w)).step_by(2) {
                 let l = lum(f, x, y);
                 if l > 120 {
                     ink.push(l);
@@ -774,6 +776,18 @@ mod tests {
         set_vehicle(false);
         *STATE.lock().unwrap() = State::default();
         xbox_pages::test_active(None);
+    }
+
+    #[test]
+    fn fork_a_prompt_at_the_pictures_bottom_edge_is_read_within_it() {
+        xbox_pages::test_active(Some(true));
+        // a button against the picture's bottom, its word's box (as the reading gives it) a few pixels past it
+        let (f, _) = frame(&[]);
+        let b = (1844u32, 1058u32, 22u32, 22u32);
+        let words = [Word { text: "LOREM".into(), rect: (1700, 1062, 120, 22), line: 0 }];
+        let ps = prompts(&f, &[b], &words);
+        xbox_pages::test_active(None);
+        assert_eq!(ps.iter().map(|p| p.en.as_str()).collect::<Vec<_>>(), ["LOREM"]);
     }
 
     #[test]
