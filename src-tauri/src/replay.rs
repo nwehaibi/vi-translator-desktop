@@ -109,6 +109,10 @@ pub fn cli(args: &[String]) -> Option<i32> {
             eprintln!("\n→ {}\n→ {}\n→ {}", a.display(), j.display(), c.display());
         })));
     }
+    if args.iter().any(|a| a == "--fork-hud-words") {
+        let files: Vec<String> = args.iter().skip_while(|a| *a != "--fork-hud-words").skip(1).filter(|a| a.ends_with(".png") || a.ends_with(".jpg")).cloned().collect();
+        return Some(finish(hud_words_study(&files)));
+    }
     if args.iter().any(|a| a == "--fork-hud") {
         let files: Vec<String> = args.iter().skip_while(|a| *a != "--fork-hud").skip(1).filter(|a| a.ends_with(".png") || a.ends_with(".jpg")).cloned().collect();
         if files.is_empty() {
@@ -1152,6 +1156,65 @@ fn gold_draft(video: &str, out: &Path, fps: f64) -> anyhow::Result<()> {
 
 /// The lines read in an area of a frame, as the reading takes them (stacked areas line by line), without
 /// the reading's own filters: a short line ("No.") is kept for the reference.
+/// `--fork-hud-words <frames>…` (a study): each prompt's word read from its own crop, prepared in several ways, beside
+/// the zone's reading — for choosing how the prompts' words are read.
+fn hud_words_study(files: &[String]) -> anyhow::Result<()> {
+    use vi_translator_core::fork::{hud, xbox_pages};
+    use vi_translator_core::frame::FrameData;
+    use vi_translator_core::ocr::{Crop, Prep};
+    xbox_pages::set_switch(true);
+    xbox_pages::follow("xbox:probe");
+    Ocr::init_thread();
+    let ocr = Ocr::new()?;
+    let txt = |ws: &[vi_translator_core::ocr::Word]| ws.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
+    for file in files {
+        let img = image::open(file)?.to_rgba8();
+        let (w, h) = img.dimensions();
+        let f = FrameData { w, h, rgba: img.into_raw(), seq: 1 };
+        println!("== {file}");
+        for b in hud::buttons(&f) {
+            // the word's crop: left of the button (its ring too), a little taller than it
+            let (x1, y0, y1) = (b.0.saturating_sub(2), b.1.saturating_sub(b.3 / 4), (b.1 + b.3 + b.3 / 4).min(h));
+            let x0 = x1.saturating_sub(b.3 * 12);
+            let Some(crop) = Crop::from_frame(&f.rgba, w, h, x0 as f64 / w as f64, y0 as f64 / h as f64, (x1 - x0) as f64 / w as f64, (y1 - y0) as f64 / h as f64) else { continue };
+            let up = |k: u32| {
+                let im = image::RgbaImage::from_raw(crop.w, crop.h, crop.rgba.clone()).expect("crop");
+                let im = image::imageops::resize(&im, crop.w * k, crop.h * k, image::imageops::FilterType::CatmullRom);
+                Crop { w: im.width(), h: im.height(), rgba: im.into_raw() }
+            };
+            // white letters: the brightest channel against the crop's own light, black on white
+            let white = {
+                let mut v: Vec<u8> = crop.rgba.chunks(4).map(|p| p[0].max(p[1]).max(p[2])).collect();
+                v.sort_unstable();
+                let hi = v[v.len() * 97 / 100] as i32;
+                let cut = (hi * 80 / 100).max(140);
+                let mut px = crop.rgba.clone();
+                for p in px.chunks_mut(4) {
+                    let l = p[0].max(p[1]).max(p[2]) as i32;
+                    let o = if l >= cut { 255 } else { 0 };
+                    p[0] = o;
+                    p[1] = o;
+                    p[2] = o;
+                }
+                let im = image::RgbaImage::from_raw(crop.w, crop.h, px).expect("crop");
+                let im = image::imageops::resize(&im, crop.w * 3, crop.h * 3, image::imageops::FilterType::Triangle);
+                Crop { w: im.width(), h: im.height(), rgba: im.into_raw() }
+            };
+            let t0 = Instant::now();
+            let std = ocr.recognize(&crop).map(|w| txt(&w)).unwrap_or_default();
+            let ms_std = t0.elapsed().as_millis();
+            let x3 = ocr.recognize(&up(3)).map(|w| txt(&w)).unwrap_or_default();
+            let outl = ocr.recognize_with(&crop, Prep::Outlined).map(|w| txt(&w)).unwrap_or_default();
+            let woc = ocr.recognize_with(&crop, Prep::WhiteOrColour).map(|w| txt(&w)).unwrap_or_default();
+            let t1 = Instant::now();
+            let wht = ocr.recognize_with(&white, Prep::Brightest).map(|w| txt(&w)).unwrap_or_default();
+            let ms_wht = t1.elapsed().as_millis();
+            println!("   button {b:?}: std {std:?} ({ms_std} ms) | x3 {x3:?} | outlined {outl:?} | white-or-colour {woc:?} | white x3 {wht:?} ({ms_wht} ms)");
+        }
+    }
+    Ok(())
+}
+
 /// `--fork-hud <frames>…`: the interaction prompts and a vehicle's card on saved frames, as the reader reads them with
 /// their switches on: the buttons found, each prompt's words, colour and button, the card's name and rows.
 fn hud_probe(files: &[String]) -> anyhow::Result<()> {

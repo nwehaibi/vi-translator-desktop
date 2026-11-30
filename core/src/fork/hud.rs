@@ -369,9 +369,59 @@ pub fn zone_words(f: &FrameData, ocr: &Ocr) -> Vec<Word> {
         .collect()
 }
 
-/// The prompts on a frame, read now (their words, colours and buttons' pictures).
+/// A button's line read on its own (frame pixels): the crop left of it — up to twelve buttons' heights, a little taller
+/// than it, short of its ring — read for white letters (`Prep::WhiteOrColour`), else, when that reading makes no
+/// prompt of it, with the crop's own white letters cut out and made three times bigger. The whole zone read at once
+/// (the scene behind, the other buttons, a ring beside a word) lost a prompt's word one time in three; each line on its
+/// own, read so, lost 1 in 36 in the user's pictures and the 9 made from one, and costs less (three small crops, 10
+/// ms each here, where the zone took 50 to 90).
+fn line_words(f: &FrameData, ocr: &Ocr, b: Box4) -> Vec<Word> {
+    let (x1, y0, y1) = (b.0.saturating_sub(2), b.1.saturating_sub(b.3 / 4), (b.1 + b.3 + b.3 / 4).min(f.h));
+    let x0 = x1.saturating_sub(b.3 * 12);
+    if x1 <= x0 + 8 || y1 <= y0 + 8 {
+        return Vec::new();
+    }
+    let Some(crop) = Crop::from_frame(&f.rgba, f.w, f.h, x0 as f64 / f.w as f64, y0 as f64 / f.h as f64, (x1 - x0) as f64 / f.w as f64, (y1 - y0) as f64 / f.h as f64) else {
+        return Vec::new();
+    };
+    let at = |ws: Vec<Word>, k: u32| -> Vec<Word> { ws.into_iter().map(|w| Word { rect: (w.rect.0 / k + x0, w.rect.1 / k + y0, (w.rect.2 / k).max(1), (w.rect.3 / k).max(1)), ..w }).collect() };
+    let first = at(ocr.recognize_with(&crop, crate::ocr::Prep::WhiteOrColour).unwrap_or_default(), 1);
+    if !prompts(f, &[b], &first).is_empty() {
+        return first;
+    }
+    // (the crop's white letters: its brightest channel against its own light, black on white, three times bigger)
+    let mut v: Vec<u8> = crop.rgba.chunks(4).map(|p| p[0].max(p[1]).max(p[2])).collect();
+    v.sort_unstable();
+    let cut = ((v[v.len() * 97 / 100] as u32 * 80 / 100).max(140)) as u8;
+    let mut white = crop.rgba.clone();
+    for p in white.chunks_mut(4) {
+        let o = if p[0].max(p[1]).max(p[2]) >= cut { 255 } else { 0 };
+        p[..3].copy_from_slice(&[o, o, o]);
+    }
+    let Some(img) = image::RgbaImage::from_raw(crop.w, crop.h, white) else { return first };
+    let img = image::imageops::resize(&img, crop.w * 3, crop.h * 3, image::imageops::FilterType::Triangle);
+    let big = Crop { w: img.width(), h: img.height(), rgba: img.into_raw() };
+    let second = at(ocr.recognize_with(&big, crate::ocr::Prep::Brightest).unwrap_or_default(), 3);
+    if prompts(f, &[b], &second).is_empty() { first } else { second }
+}
+
+/// The prompts on a frame, read now (their words, colours and buttons' pictures): each button's line on its own.
 fn read_prompts(f: &FrameData, ocr: &Ocr, found: &[Box4]) -> Vec<Prompt> {
-    let mut ps = prompts(f, found, &zone_words(f, ocr));
+    let mut words: Vec<Word> = Vec::new();
+    for &b in found {
+        for w in line_words(f, ocr, b) {
+            // (a row of buttons: a word read in two lines' crops, once)
+            let again = words.iter().any(|o| {
+                let ix = (w.rect.0 + w.rect.2).min(o.rect.0 + o.rect.2).saturating_sub(w.rect.0.max(o.rect.0));
+                let iy = (w.rect.1 + w.rect.3).min(o.rect.1 + o.rect.3).saturating_sub(w.rect.1.max(o.rect.1));
+                ix * iy * 2 > w.rect.2.min(o.rect.2) * w.rect.3.min(o.rect.3)
+            });
+            if !again {
+                words.push(w);
+            }
+        }
+    }
+    let mut ps = prompts(f, found, &words);
     for p in &mut ps {
         p.png = button_png(f, p.icon);
     }
