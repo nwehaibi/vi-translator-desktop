@@ -1194,6 +1194,7 @@ impl Reader {
             sizes.at_resolution(fw, fh);
             if let (Some(frame), Some(ocr)) = (frame, ocr_now) {
                 crate::fork::linelog::stage("pages"); // fork: measurement log
+                crate::fork::xbox_pages::follow(&c.window_title); // fork: game pages on Xbox (the source an Xbox?)
                 // ---- game pages (the game's pages script finds and reads them; pagescript.rs) ----
                 // Appear: each page's `present` (cheap) every frame, then its `read`.
                 // Stay: `same` every frame — the translation stays exactly as long as the page does — with
@@ -1383,6 +1384,9 @@ impl Reader {
                         ended_check = now_id;
                     }
                 }
+                // fork: on Xbox, a followed page's title, tabs and buttons kept from the read before while their picture is
+                // the same (the rule below for the page's lines, for them; fork/page_keep.rs)
+                crate::fork::page_keep::stabilize(&frame, screen.as_ref(), found.as_mut());
                 if let Some(layout) = found.as_mut().filter(|l| !l.menu.is_empty()) {
                     // The page's text boxes: the layout's words, then this session's translations, then the
                     // translation memory; anything else is sent to the translator and shows on a later read.

@@ -46,6 +46,13 @@ use crate::ocr_engine::PlatformOcr;
 
 /// The fork's measurement commands: Some(exit code) when one was given.
 pub fn cli(args: &[String]) -> Option<i32> {
+    // `--fork-xbox-layer`, with the original's own tools (`--read-pages <folder> [--paddle] [--full]`): the game's pages
+    // read as the app reads them on an Xbox — this copy's layer on, an Xbox the source — to compare a script with it and
+    // without it on the same saved frames (then on to the original's tool)
+    if args.iter().any(|a| a == "--fork-xbox-layer") {
+        vi_translator_core::fork::xbox_pages::set_switch(true);
+        vi_translator_core::fork::xbox_pages::follow("xbox:probe");
+    }
     let opt = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     let num = |name: &str, def: f64| opt(name).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite() && *v > 0.0).unwrap_or(def);
     let finish = |r: anyhow::Result<()>| match r {

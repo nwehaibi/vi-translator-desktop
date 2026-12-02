@@ -193,16 +193,29 @@ async function run(browser, { dev, lang, update = null, source = "" }) {
     const calls = await page.evaluate(() => window.__calls.map((c) => c[0]));
     check(calls.includes("fork_open_update_page") && !calls.includes("install_update"), `${label}: "Update now" opens the release page and installs nothing`);
   }
-  // (on 2.0.3: the Xbox window's 1920 × 1080 picture and the game pages' Xbox layer come back with their phases,
-  // each made for 2.0.3's own reading and proven first: not offered meanwhile, their switches kept as they are)
+  // (on 2.0.3: the Xbox window's 1920 × 1080 picture comes back with its phase, made for 2.0.3's own reading and proven
+  // first: not offered meanwhile, its switch kept as it is)
   await page.click('.tabs button[data-tab="source"]').catch(() => {});
   await page.waitForTimeout(1800);
   const picThere = await page.evaluate(() => !!document.getElementById("fork-picture"));
   check(!picThere, `${label}: the 1920 × 1080 picture isn't offered yet (it comes back with its phase)`);
+  // Game pages → the Xbox layer's switch, above the game's own switches; whether the source is an Xbox said
   await page.click('.tabs button[data-tab="pages"]').catch(() => {});
   await page.waitForTimeout(500);
-  const xpThere = await page.evaluate(() => !!document.getElementById("fork-xbox-pages"));
-  check(!xpThere, `${label}: the game pages on Xbox switch isn't offered yet (it comes back with its phase)`);
+  const xp = await page.evaluate(() => {
+    const sec = document.getElementById("fork-xbox-pages"), form = document.getElementById("pages-form");
+    return { n: document.querySelectorAll("#fork-xbox-pages-on").length, above: !!sec && !!form && sec.nextElementSibling === form, now: (document.getElementById("fork-xbox-pages-now") || {}).textContent || "" };
+  });
+  check(xp.n === 1 && xp.above, `${label}: the game pages on Xbox switch is there once, above the game's own switches`);
+  check(await page.isVisible("#fork-xbox-pages-on"), `${label}: #fork-xbox-pages-on can be seen on the Game pages tab`);
+  const xbox = source === XBOX, ar = lang === "ar";
+  check(xbox ? xp.now.includes(ar ? "المصدر الآن Xbox" : "The source now is an Xbox") : xp.now.includes(ar ? "ليس Xbox" : "isn't an Xbox"), `${label}: the source said to be ${xbox ? "" : "no "}Xbox (${xp.now.trim()})`);
+  await page.click("#fork-xbox-pages-on", { timeout: 3000 }).catch(() => {});
+  const xpSaved = await page
+    .waitForFunction(() => window.__calls.some((c) => c[0] === "fork_settings_set" && c[1] && c[1].value && c[1].value.xbox_pages === true), null, { timeout: 5000 })
+    .then(() => true)
+    .catch(() => false);
+  check(xpSaved, `${label}: the switch saves the game pages on Xbox setting`);
   const forkErrors = errors.filter((e) => e.includes("fork.js"));
   check(forkErrors.length === 0, `${label}: no error from the fork's script${forkErrors.length ? ": " + forkErrors.join(" | ") : ""}`);
   for (const e of errors.filter((e) => !e.includes("fork.js"))) console.log(`     (the window, with this stand-in for the app: ${e})`);

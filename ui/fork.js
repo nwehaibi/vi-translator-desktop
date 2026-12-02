@@ -122,9 +122,9 @@
   };
 
   // (on 2.0.3, this copy's Xbox parts come back phase by phase, each made for 2.0.3's own reading and proven first
-  // (FORK.md): their sections — the Xbox window's picture, the pages' layer with the prompts and the vehicle's card —
-  // drawn again as each comes back; their switches stay in fork-settings.json as the player set them meanwhile)
-  const LATER = { picture: true, xboxPages: true };
+  // (FORK.md): their sections drawn again as each comes back — the game pages' layer with phase 2, the Xbox window's
+  // picture later; their switches stay in fork-settings.json as the player set them meanwhile)
+  const LATER = { picture: true, xboxPages: false };
   const invoke = (...a) => window.__TAURI__.core.invoke(...a);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   let settings = null;

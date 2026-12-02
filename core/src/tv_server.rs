@@ -186,6 +186,7 @@ pub fn tv_state(cfg: &Mutex<Config>, live: &Live, mut s: TcpStream, token: &str,
     let start = std::time::Instant::now();
     loop {
         let mut state = crate::live::overlay_state(cfg, live);
+        crate::fork::tv_levels::apply(&mut state); // fork: on an Xbox, a page's and a line's measured colours too (fork/tv_levels.rs)
         let off = if live.tvs.is_local(token) { !cfg.lock().unwrap().device_overlays } else { !live.tvs.showing(token) };
         if off {
             state["overlays"] = serde_json::Value::Bool(false);

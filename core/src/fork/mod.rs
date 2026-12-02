@@ -18,8 +18,9 @@
 //! - `presence`: text in an area from its pixels only (the log's unread-text finder: a line on screen the
 //!   OCR read nothing of, an OCR blink told from the text going);
 //! On this copy of 2.0.3 (FORK.md, "الانتقال إلى 2.0.3"), the parts below come back phase by phase, each re-made
-//! for 2.0.3's own reading (its pages, its phone read whole, its buttons page) and proven against it first; until
-//! then their switches stay in fork-settings.json as the player set them, and do nothing:
+//! for 2.0.3's own reading (its pages, its phone read whole, its buttons page) and proven against it first (the game's
+//! pages on Xbox with `page_keep` and `tv_levels`: phase 2; the phone: 3; the prompts and the card: 4); until then
+//! their switches stay in fork-settings.json as the player set them, and do nothing:
 //! - `xbox_pages`: the game's pages on Xbox (its layer over the game's pages script, while the picture comes
 //!   from an Xbox and its switch is on);
 //! - `page_keep`: on Xbox, a followed page's title, tabs and buttons kept from one read to the next while
@@ -37,7 +38,10 @@ pub mod contain;
 pub mod cpu;
 pub mod evidence;
 pub mod linelog;
+pub mod page_keep;
 pub mod presence;
-pub mod timeline;
 pub mod settings;
+pub mod timeline;
+pub mod tv_levels;
 pub mod tv_timing;
+pub mod xbox_pages;

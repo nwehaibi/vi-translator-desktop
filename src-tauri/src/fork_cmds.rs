@@ -6,11 +6,13 @@ use vi_translator_core::fork::{linelog, settings};
 /// Why "Update now" does nothing in this copy (the window says it its own way: ui/fork.js).
 pub const NOTIFY_ONLY: &str = "This copy (Xbox) doesn't install updates of the original app: they come merged into its own builds.";
 
-/// Apply the fork's switches (at start and after a change): the measurement log on or off, the evidence recorder's.
-/// (On 2.0.3 the Xbox parts' switches — the pages' layer, the prompts, the vehicle's card — come back with their
-/// parts, phase by phase: kept in fork-settings.json as the player set them meanwhile, never reset.)
+/// Apply the fork's switches (at start and after a change): the measurement log on or off, the game pages' Xbox layer,
+/// the evidence recorder's. (On 2.0.3 the prompts' and the vehicle card's switches come back with their phase: kept in
+/// fork-settings.json as the player set them meanwhile, never reset.)
 pub fn apply(data_dir: &std::path::Path, s: &settings::ForkSettings) {
     linelog::configure_file(s.line_log.then(|| data_dir.join(linelog::DIR)), s.line_log_mb);
+    vi_translator_core::fork::xbox_pages::set_fixes_off(s.xbox_fixes_off);
+    vi_translator_core::fork::xbox_pages::set_switch(s.xbox_pages);
     vi_translator_core::fork::evidence::set_on(s.evidence);
 }
 
@@ -75,6 +77,14 @@ pub fn fork_open_update_page(webview: tauri::Webview, state: tauri::State<crate:
 
 #[cfg(test)]
 mod tests {
+
+    /// The core tells the app's own Xbox window by its name (fork/xbox_pages.rs: the game's pages on Xbox): the
+    /// window's as the app names it.
+    #[test]
+    fn fork_the_core_knows_the_xbox_windows_name() {
+        assert_eq!(vi_translator_core::fork::xbox_pages::XBOX_WINDOW, crate::xbox::TITLE);
+        assert!(vi_translator_core::fork::xbox_pages::is_xbox(crate::xbox::TITLE));
+    }
 
     use std::sync::Arc;
 
