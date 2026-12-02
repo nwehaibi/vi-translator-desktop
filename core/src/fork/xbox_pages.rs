@@ -456,6 +456,30 @@ mod tests {
     }
 
     #[test]
+    fn fork_xboxs_x_where_the_b_would_be_is_no_back_button() {
+        // "PUT DOWN Ⓧ" bottom right, where a Back's Ⓑ would be: the console's own Ⓧ (the layer's), at 1080p's size and
+        // the stream's levels — as like the Ⓑ as the stream's Ⓧ is (0.80; the stream's 0.67 to 0.80), more like Ⓧ
+        use base64::Engine as _;
+        let at = LAYER.find("    X: \"data:image/png;base64,").expect("the console's Ⓧ in the layer") + "    X: \"data:image/png;base64,".len();
+        let png = base64::engine::general_purpose::STANDARD.decode(&LAYER[at..at + LAYER[at..].find('"').unwrap()]).unwrap();
+        let icon = image::load_from_memory(&png).unwrap().to_rgba8();
+        let mut on = image::RgbaImage::from_pixel(icon.width(), icon.height(), image::Rgba([30, 30, 45, 255]));
+        image::imageops::overlay(&mut on, &icon, 0, 0);
+        let mut x = image::imageops::resize(&on, 29, 29, image::imageops::FilterType::Lanczos3);
+        for p in x.pixels_mut() {
+            for c in &mut p.0[..3] {
+                *c = dim(*c);
+            }
+        }
+        let (w, h) = (1920u32, 1080u32);
+        let mut img = image::RgbaImage::from_pixel(w, h, image::Rgba([30, 30, 45, 255]));
+        image::imageops::overlay(&mut img, &x, 1852, 1023);
+        let f = FrameData { w, h, rgba: img.into_raw(), seq: 1 };
+        let with = present(&probe(true), "t_probe", &f).unwrap();
+        assert!(with["back"].is_null(), "Ⓧ taken for Ⓑ: {with}");
+    }
+
+    #[test]
     fn fork_a_patch_of_sky_is_no_tab_and_the_menus_pill_is_one() {
         // a frame at 1080p with Xbox's Ⓑ bottom right — a vehicle's card's BACK in the game, a menu's Back —
         // and, at the top where a menu's tabs are, `top` drawn
