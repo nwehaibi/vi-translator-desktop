@@ -32,6 +32,13 @@
   // (the weapon wheel and the notices: their whites and colours only — their dark parts are as dark as
   // PlayStation's)
   const WHITES = { white: 190, colour: 0.8, dark: 0, pink: true };
+  // (the map's info box — the place under the cursor — found as the script finds it, by its dark rows, at levels of
+  // its own, measured on the player's stream: its dark rows up to 120, not the menus' 150, as its see-through part
+  // over light water is up to 110 and a night town beside it is ~120; and its bluish rule's red under its blue by up
+  // to 40, its see-through part's ~30, where the map's fog is by 42 to 44: lighter, the town ran on into the box,
+  // and its left edge was lost; with the fog in, the fog's ragged edge took the four places the script tries. Its
+  // colour checked as Xbox's box, below)
+  const BOX = { white: 190, colour: 0.8, dark: 20, rb: 16, pink: true, box: true };
   let profile = null;
   const moved = (json, p) => {
     let o;
@@ -47,9 +54,7 @@
     const b = o.bright;
     if (p.dark && Array.isArray(b) && b.length === 2 && b[0] === 0 && b[1] <= 110) {
       o.bright = [0, b[1] + p.dark];
-      // (a dark box told from the map's deep blue by its colour: Xbox's box is bluer, red under blue by 25–40
-      // where PlayStation's is by up to 24; the deep blue's by 60)
-      if (Array.isArray(o.rb) && o.rb.length === 2 && o.rb[0] < 0) o.rb = [o.rb[0] - 20, o.rb[1]];
+      if (p.rb && Array.isArray(o.rb) && o.rb.length === 2 && o.rb[0] < 0) o.rb = [o.rb[0] - p.rb, o.rb[1]];
       changed = true;
     }
     const n = o.near;
@@ -66,18 +71,31 @@
     if (typeof dev === "function") globalThis[name] = (r, o) => dev(r, profile ? moved(o, profile) : o);
   }
   // (the one fixed colour the menu's script checks: the map's info box, its solid left part [21, 20, 34] — a narrow
-  // column's median, measured every row, every other one down. Xbox's box is lighter and bluer, [64, 64, 89] in the
-  // console's pictures, ~[45, 45, 59] in the stream's: answered as the script's own colour, so its check, and all
-  // the rest of how it finds the box, stays the script's. The map's deep blue, its fog, is bluer still: not it.)
-  const devMedian = globalThis.__median;
-  if (typeof devMedian === "function") {
+  // column's median, measured every row, every other one down. Xbox's box is lighter: ~[45, 46, 61] on the player's
+  // stream, day or night, at 720p to 1440p, [64–67, 64–67, 89] in the console's own pictures — its red and green
+  // alike, its blue 15 to 25 above them. Told so, and solid: nearly all its column that colour, as the box's left part
+  // hides what is behind it. Then answered as the script's own colour, so its check, and all the rest of how it finds
+  // the box, stays the script's; and not the box otherwise, whatever the script's own check would say: the night
+  // map's fog, [10, 10, 33], solid too, is in it, and the fog's edge blends into the box's colour in places, a column
+  // of it never solid (60 to 82 in a hundred, the box's 96 to 100). Each measured on the player's frames.)
+  const devMedian = globalThis.__median, devPixels = globalThis.__pixels;
+  if (typeof devMedian === "function" && typeof devPixels === "function") {
     globalThis.__median = (r, o) => {
       const got = devMedian(r, o);
-      if (!profile || !profile.dark || o !== '{"step_x":1,"step_y":2}') return got;
+      if (!profile || !profile.box || o !== '{"step_x":1,"step_y":2}') return got;
       let c;
       try { c = JSON.parse(got); } catch (e) { return got; }
-      const boxLike = c && c.r >= 25 && Math.max(c.r, c.g, c.b) <= 125 && Math.abs(c.r - c.g) <= 10 && c.b - c.r >= 8 && c.b - c.r <= 45;
-      return boxLike ? JSON.stringify({ r: 21, g: 20, b: 34 }) : got;
+      if (!c) return got;
+      const colour = c.r >= 30 && c.r <= 90 && Math.abs(c.r - c.g) <= 5 && c.b - c.r >= 8 && c.b - c.r <= 30 && c.b <= 120;
+      let solid = false;
+      if (colour) {
+        try {
+          const all = JSON.parse(devPixels(r, '{"step":2}')).count;
+          const near = JSON.parse(devPixels(r, JSON.stringify({ step: 2, near: [c.r, c.g, c.b], tol: 8 }))).count;
+          solid = all > 0 && near >= all * 0.9;
+        } catch (e) { solid = false; }
+      }
+      return colour && solid ? JSON.stringify({ r: 21, g: 20, b: 34 }) : "null";
     };
   }
   const under = (p, fn) => function () {
@@ -89,6 +107,28 @@
   for (const [id, p] of [["gta6_pause", FULL], ["gta6_wheel", WHITES], ["gta6_controller", WHITES]]) {
     const pg = page(id);
     if (pg) for (const m of ["present", "read", "reread", "same"]) if (typeof pg[m] === "function") pg[m] = under(p, pg[m]);
+  }
+  if (typeof infoBox === "function") infoBox = under(BOX, infoBox);
+  // (the selected tab's pill, white at the menu's top, told from a patch of sky: at Xbox's levels — a white 190 and up
+  // — the bright sky between a tree's branches over the game, with a vehicle's card's BACK Ⓑ, made a page of tabs out
+  // of the game, read for nothing every frame. The pill a closed shape, nothing white just over or under it, its name
+  // in dark letters inside; measured: the settings' pill nothing white over or under it, a third of its middle dark;
+  // the sky's white over and under it — 80 to 100 in a hundred — and nothing dark inside)
+  if (typeof pillTab === "function" && typeof P_WHITE === "object") {
+    const dev = pillTab;
+    pillTab = function (f) {
+      const p = dev(f);
+      if (!p || !profile || !profile.white) return p;
+      const share = (r, rule) => {
+        const all = f.pixels(r, { step: 1 }).count;
+        return all ? f.pixels(r, Object.assign({ step: 1 }, rule)).count / all : 1;
+      };
+      if (p.y < 4) return null;
+      if (share({ x: p.x, y: p.y - 4, w: p.w, h: 3 }, P_WHITE) >= 0.3 || share({ x: p.x, y: p.y + p.h + 1, w: p.w, h: 3 }, P_WHITE) >= 0.3) return null;
+      // (the letters' dark, as it is at any level: [0, 119] isn't one the levels move)
+      const inside = { x: p.x + 4, y: p.y + Math.floor(p.h / 4), w: Math.max(1, p.w - 8), h: Math.max(1, Math.floor(p.h / 2)) };
+      return share(inside, { bright: [0, 119] }) >= 0.05 ? p : null;
+    };
   }
 
   // ---- the selected tab read as another word (Xbox's dimmer picture: the map's "MAP" read "HAP", the translator's

@@ -184,6 +184,28 @@ mod tests {
         FrameData { w, h, rgba, seq: 1 }
     }
 
+    /// The game's info box in the original's frame "map_box.png" (720p): x 687 … 1043, y 291 … 427.
+    const BOX_720: (u32, u32, u32, u32) = (687, 291, 1044, 428);
+
+    /// The box's dark pixels (not its words, not its line) in `rect`, each given `colour(pixel, row)`.
+    fn paint_box(f: &mut FrameData, (x0, y0, x1, y1): (u32, u32, u32, u32), colour: impl Fn([u8; 3], u32) -> [u8; 3]) {
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let i = ((y * f.w + x) * 4) as usize;
+                let px = [f.rgba[i], f.rgba[i + 1], f.rgba[i + 2]];
+                if px.iter().max().copied().unwrap_or(0) < 150 {
+                    f.rgba[i..i + 3].copy_from_slice(&colour(px, y));
+                }
+            }
+        }
+    }
+
+    /// The box as an Xbox draws it, lighter than PlayStation's (its solid part (21, 20, 34)): each of its dark pixels
+    /// lifted by `lift`.
+    fn xbox_box(f: &mut FrameData, lift: [u8; 3]) {
+        paint_box(f, BOX_720, |px, _| [px[0].saturating_add(lift[0]), px[1].saturating_add(lift[1]), px[2].saturating_add(lift[2])]);
+    }
+
     /// The layer's own Ⓑ (its PNG, from the layer's text).
     fn xbox_b() -> image::RgbaImage {
         use base64::Engine as _;
@@ -361,20 +383,42 @@ mod tests {
         // the original's own frame, its map with a mission's box: the script alone finds it (its own test)
         let k = present(&alone, "gta6_pause", &frame("map_box.png", false)).expect("found");
         assert_eq!(k["kind"], "hub", "{k}");
-        // at an Xbox stream's levels (its whites 205): the script alone doesn't find the menu's bar (its whites
-        // 210 and up); with the layer, the map and its box, where the game draws it
-        let x = frame("map_box.png", true);
+        // at an Xbox stream's levels (its whites 205), the box as Xbox draws it (lighter than PlayStation's: its solid
+        // part (45, 46, 61) on the player's stream): the script alone doesn't find the menu's bar (its whites 210 and
+        // up); with the layer, the map and its box, where the game draws it
+        let mut x = frame("map_box.png", true);
+        xbox_box(&mut x, [24, 26, 27]);
         let alone_k = present(&alone, "gta6_pause", &x);
         assert!(alone_k.as_ref().is_none_or(|k| k["kind"] != "hub" || k["box"].is_null()), "{alone_k:?}");
-        let k = present(&with, "gta6_pause", &x).expect("found with the layer");
-        assert_eq!(k["kind"], "hub", "{k}");
-        let s = 1080.0 / 720.0;
-        let b = &k["box"];
-        let at = |n: &str| b[n].as_f64().unwrap_or(f64::NAN) * s;
-        // (the game's box: x 1031 … 1565, y 437 … 641 at 1080p)
-        assert!((at("x0") - 1031.0).abs() <= 6.0 && (at("x1") - 1565.0).abs() <= 6.0, "{k}");
-        assert!((at("y0") - 437.0).abs() <= 8.0 && (at("y1") - 641.0).abs() <= 6.0, "{k}");
-        assert!(b["line"]["colour"].is_string(), "the mission's line: {k}");
+        let the_box = |f: &FrameData, what: &str| {
+            let k = present(&with, "gta6_pause", f).unwrap_or_else(|| panic!("{what}: the map, found with the layer"));
+            assert_eq!(k["kind"], "hub", "{what}: {k}");
+            let s = 1080.0 / 720.0;
+            let b = &k["box"];
+            let at = |n: &str| b[n].as_f64().unwrap_or(f64::NAN) * s;
+            // (the game's box: x 1031 … 1565, y 437 … 641 at 1080p)
+            assert!((at("x0") - 1031.0).abs() <= 6.0 && (at("x1") - 1565.0).abs() <= 6.0, "{what}: {k}");
+            assert!((at("y0") - 437.0).abs() <= 8.0 && (at("y1") - 641.0).abs() <= 6.0, "{what}: {k}");
+            assert!(b["line"]["colour"].is_string(), "{what}, the mission's line: {k}");
+        };
+        the_box(&x, "the stream's box");
+        // the console's own pictures, its box lighter still ((64–67, 64–67, 89)): the same box
+        let mut c = frame("map_box.png", true);
+        xbox_box(&mut c, [45, 47, 55]);
+        the_box(&c, "the console's box");
+        // a look-alike in its place, with the box's straight edges and its words: not the box. The night map's fog
+        // (10, 10, 33), solid (the script's own colour check takes it); the fog's edge, blending into the box's colour
+        // in places, never solid down a column
+        let no_box = |f: &FrameData, what: &str| {
+            let k = present(&with, "gta6_pause", f).unwrap_or_else(|| panic!("{what}: the map, found with the layer"));
+            assert!(k["kind"] == "hub" && k["box"].is_null(), "{what}: {k}");
+        };
+        let mut fog = frame("map_box.png", true);
+        paint_box(&mut fog, BOX_720, |_, _| [10, 10, 33]);
+        no_box(&fog, "the night's fog");
+        let mut edge = frame("map_box.png", true);
+        paint_box(&mut edge, BOX_720, |_, y| if (y / 3) % 2 == 0 { [40, 40, 59] } else { [28, 38, 70] });
+        no_box(&edge, "the fog's edge");
         // the map with no box, and the index open: as the original's own tests have them
         let k = present(&with, "gta6_pause", &frame("map_plain.png", true)).expect("the map");
         assert!(k["kind"] == "hub" && k["box"].is_null(), "{k}");
@@ -409,5 +453,39 @@ mod tests {
         assert_eq!((alone["x"].as_str(), alone["o"].as_str()), (Some("✕"), Some("○")));
         assert_eq!((with["icon"].as_str(), with["at"].as_str()), (Some(""), Some("")), "{with}");
         assert_eq!((with["x"].as_str(), with["o"].as_str(), with["l1"].as_str()), (Some("Ⓐ"), Some("Ⓑ"), Some("LB")));
+    }
+
+    #[test]
+    fn fork_a_patch_of_sky_is_no_tab_and_the_menus_pill_is_one() {
+        // a frame at 1080p with Xbox's Ⓑ bottom right — a vehicle's card's BACK in the game, a menu's Back —
+        // and, at the top where a menu's tabs are, `top` drawn
+        let with = Pages::load(&with_layer(SCRIPT)).unwrap();
+        let shot = |bg: [u8; 3], top: &dyn Fn(&mut image::RgbaImage)| {
+            let (w, h) = (1920u32, 1080u32);
+            let mut img = image::RgbaImage::from_pixel(w, h, image::Rgba([bg[0], bg[1], bg[2], 255]));
+            top(&mut img);
+            image::imageops::overlay(&mut img, &xbox_b(), 1852, 1023);
+            FrameData { w, h, rgba: img.into_raw(), seq: 1 }
+        };
+        let fill = |img: &mut image::RgbaImage, (x0, y0, x1, y1): (u32, u32, u32, u32), c: [u8; 3]| {
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    img.put_pixel(x, y, image::Rgba([c[0], c[1], c[2], 255]));
+                }
+            }
+        };
+        // the game, a bright sky between a tree's branches at the top (the stream's white, ~205): no menu
+        let sky = shot([60, 70, 60], &|img| fill(img, (1100, 0, 1200, 100), [205, 205, 205]));
+        let k = present(&with, "gta6_pause", &sky);
+        assert!(k.as_ref().is_none_or(|k| k["kind"] != "tabs"), "{k:?}");
+        // a menu's selected tab, its pill: white on the menu's dark, its name in dark letters
+        let pill = shot([30, 30, 45], &|img| {
+            fill(img, (81, 77, 274, 111), [205, 205, 205]);
+            for i in 0..9 {
+                fill(img, (95 + i * 19, 85, 107 + i * 19, 103), [35, 35, 40]);
+            }
+        });
+        let k = present(&with, "gta6_pause", &pill).expect("the menu");
+        assert_eq!(k["kind"], "tabs", "{k}");
     }
 }
