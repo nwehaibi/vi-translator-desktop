@@ -94,11 +94,27 @@ fn glyph(c: char) -> [u8; 7] {
     }
 }
 
-/// A frame: dark, with `text` drawn where the subtitles' line 1 is (white over a dark box), or none.
+/// A frame: dark, with `text` drawn where the subtitles' line 1 is (white over a dark box), or none. Something in the
+/// scene moves behind the subtitles' area, as in a game (a dim grey block over the text, 30 px on each frame, back where
+/// it began every 45 frames — two seconds): since 2.0.3 the reader reads a subtitle's area again only when its picture
+/// changed (engine.rs `same_read`: the words of its last reading again while its picture is the same, for two seconds:
+/// a print of 64 × 8 cells changed by more than 18 in one at the least) — an OCR blink, a misreading, over a still
+/// picture never reach it, and these sessions' blinks and misreadings are the reader's own over a scene that moves.
+/// The block is as tall as a cell of that print over the area as it's read (grown up the screen for stacked lines:
+/// 0.46 of it, 8 rows of ~62 px): 28 px tall, a frame changed a cell by 16 at the least and some were read again.
 fn frame(text: Option<&str>, seq: u64) -> Arc<FrameData> {
     let mut rgba = vec![0u8; (W * H * 4) as usize];
     for px in rgba.chunks_mut(4) {
         px.copy_from_slice(&[35, 38, 45, 255]);
+    }
+    {
+        let (bx, by) = (192 + (seq % 45) as u32 * 30, (0.805 * H as f64) as u32);
+        for y in by..by + 64 {
+            for x in bx..bx + 40 {
+                let i = ((y * W + x) * 4) as usize;
+                rgba[i..i + 3].copy_from_slice(&[80, 80, 82]);
+            }
+        }
     }
     if let Some(text) = text {
         let scale = 3u32;
@@ -211,6 +227,13 @@ fn run(dir: &std::path::Path, script: &[Line], set: &Setup) -> Run {
     for a in cfg.areas.iter_mut() {
         a.enabled = a.id == "subtitles";
     }
+    // (the subtitles' reader alone, as these sessions are about it: 2.0.3 looks for the phone on every frame
+    // (`find_phone`: 10 to 25 ms of a pass here, unevenly) and for the message bubble — with them a pass took ~37 ms of
+    // the 45 and 80 these sessions give it, and its jitter decided the cases at a step's edge differently from one run of
+    // the same build to the next: 6 flickers at 430 or 7, 4 misreadings shown at 100 or 5. What the phone's search costs
+    // the reading is measured on its own, for the performance phase)
+    cfg.phone_text = false;
+    cfg.phone_bubble = Some(false);
     cfg.timing_custom = Some(true);
     cfg.interval_ms = 16;
     cfg.stable_ms = set.stable;

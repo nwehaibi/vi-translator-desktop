@@ -92,6 +92,23 @@ jobs:
           set -e
           if [ "$code" -ge 2 ]; then echo "::error::the lines the memory has, the counts or the memory file differ"; exit 1; fi
 
+      # (the move from this copy's previous build — .fork/previous-version, its 1.6.5 — to this one and back, on a made-up
+      # data folder, never anyone's own: the timing the player set (12/60/16/0/70, their own), this copy's switches and
+      # the memory — the lines translated after the update too — as they were. The same tool built with each version's
+      # core, each step run by its own version; the previous one in a target folder of its own)
+      - name: The move from the previous build and back keeps the settings and the memory
+        run: |
+          set -euo pipefail
+          prev="$(tr -d '[:space:]' < .fork/previous-version)"
+          git cat-file -e "${prev}^{commit}" 2>/dev/null || git fetch -q --no-tags origin "$prev"
+          git worktree add --detach ../vit-previous "$prev"
+          cp core/examples/fork_upgrade_check.rs ../vit-previous/core/examples/
+          old() { (cd ../vit-previous && CARGO_TARGET_DIR="$RUNNER_TEMP/target-previous" cargo run -q --release --manifest-path core/Cargo.toml --example fork_upgrade_check -- "$@"); }
+          new() { cargo run -q --release --manifest-path core/Cargo.toml --example fork_upgrade_check -- "$@"; }
+          old make "$RUNNER_TEMP/upgrade"
+          new use "$RUNNER_TEMP/upgrade"
+          old back "$RUNNER_TEMP/upgrade"
+
       # (the upstream sync's merge, as the weekly workflow runs it, against made-up updates of the original:
       # merged with the base moved on and the guard passing, a conflict reported, a workflow change waiting
       # for its token, a timing default flagged; local copies only)
