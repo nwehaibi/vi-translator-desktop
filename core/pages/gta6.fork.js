@@ -166,10 +166,15 @@
   globalThis.__fork_name_selected = nameSelected; // (for this copy's tests)
   // (this copy's fixes over the layer: on unless turned off for comparing, fork-settings.json's xbox_fixes_off)
   const fixes = typeof __fork_fixes === "undefined" || __fork_fixes !== false;
+  // (Xbox's bumpers either side of a row of tabs, "LB" and "RB", and its triggers, "LT" and "RT": a PlayStation's L1
+  // and R1 are pictures there, Xbox's are their letters, read as two more tabs — and drawn so on the TV. No tab of
+  // the game's is named so)
+  const notBumpers = (tabs) => (Array.isArray(tabs) ? tabs.filter((t) => !(t && typeof t.en === "string" && ["LB", "RB", "LT", "RT"].includes(t.en.trim().toUpperCase()))) : tabs);
+  globalThis.__fork_not_bumpers = notBumpers; // (for this copy's tests)
   if (fixes && typeof readTabs === "function") {
     const dev = readTabs;
     readTabs = function (f, area, tabBox, selected, names) {
-      return nameSelected(dev.apply(this, arguments), names, f);
+      return nameSelected(notBumpers(dev.apply(this, arguments)), names, f);
     };
   }
 

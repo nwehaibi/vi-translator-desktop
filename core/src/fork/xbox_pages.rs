@@ -258,8 +258,11 @@ mod tests {
             const right = __fork_name_selected(row(2, ["JASON & LUCIA", "MAP", "BRIEF", "PROGRESS"]), TAB_NAMES, null);
             const alone = __fork_name_selected(row(0, ["HAP", "BRIEF"]), TAB_NAMES, null);
             const settings = __fork_name_selected(row(2, ["CONTROL SCHEME", "CONTROLLER", "GAMEPIAY", "DISPLAY"]), TAB_NAMES, null);
+            // (Xbox's bumpers read with the hub's row, its letters: not tabs; the selected tab stays the selected one)
+            const bumpers = __fork_not_bumpers(row(2, ["LB", "JASON & LUCIA", "MAP", "BRIEF", "PROGRESS", "RB"]));
             return { misread: misread[1].en, ar: misread[1].ar, mapAr: ownWord("MAP"), right: right[2].en, alone: alone[0].en, settings: settings[2].en,
-                     wrapped: typeof readTabs === "function" && String(readTabs).includes("nameSelected") };
+                     bumpers: bumpers.map((t) => t.en).join("|"), selected: (bumpers.find((t) => t.selected) || {}).en,
+                     wrapped: typeof readTabs === "function" && String(readTabs).includes("nameSelected") && String(readTabs).includes("notBumpers") };
         } });"#;
         let p = Pages::load(&format!("{}\n{test}", with_layer(SCRIPT))).expect("loads");
         let f = FrameData { w: 64, h: 36, rgba: vec![0; 64 * 36 * 4], seq: 1 };
@@ -270,6 +273,7 @@ mod tests {
         assert_eq!(k["right"], "BRIEF");
         assert_eq!(k["alone"], "HAP", "too few neighbours read: as read");
         assert_eq!(k["settings"], "GAMEPLAY", "{k}");
+        assert_eq!((k["bumpers"].as_str(), k["selected"].as_str()), (Some("JASON & LUCIA|MAP|BRIEF|PROGRESS"), Some("MAP")), "{k}");
         assert_eq!(k["wrapped"], true);
     }
 
