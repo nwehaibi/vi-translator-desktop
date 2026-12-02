@@ -372,6 +372,10 @@ const COLOR: YuvColor = YuvColor { bt709: true, full_range: false };
 
 impl xb::play::Screen for ToShared {
     fn frame(&self, f: xb::play::I420) {
+        // fork: measurement log: every frame the console's stream gave, decoded; and this thread's CPU (the
+        // decoder's; the conversions too unless the Streaming settings hand them to their own thread: stream.rs)
+        vi_translator_core::fork::linelog::note_arrived();
+        vi_translator_core::fork::linelog::note_source_cpu();
         self.out.frame(ps::play::I420 { w: f.w, h: f.h, y: f.y, u: f.u, v: f.v, y_stride: f.y_stride, uv_stride: f.uv_stride });
     }
 
@@ -475,6 +479,7 @@ pub fn start(shared: Arc<Shared>) -> XboxCapture {
             ticker.tick(&shared, &meter, p.stats.lost.load(Ordering::Relaxed));
             let st = p.status();
             let pads = p.stats.controllers.load(Ordering::Relaxed);
+            vi_translator_core::fork::linelog::note_source_bad_frames(p.stats.bad_frames.load(Ordering::Relaxed)); // fork: measurement log
             // (this computer's controllers in the stream: the game is played here, never paused)
             home.playing_here.store(pads > 0, Ordering::Relaxed);
             if home.take() == Some(xb::focus::Action::Pause) && pads == 0 {

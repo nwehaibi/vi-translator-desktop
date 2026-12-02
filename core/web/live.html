@@ -47,6 +47,8 @@
       <span class="dot" id="dot"></span>
       <b>VI Translator</b>
       <button id="snap" title="Translate the whole picture" data-i18n-title hidden>📷</button>
+      <!-- fork: a moment marked for the evidence of a problem, while this copy's recorder is on (its fork/evidence.rs) -->
+      <button id="fork-mark" title="Mark a problem now" hidden>🚩</button>
       <button id="ctl" title="Switches" data-i18n-title hidden>⚙</button>
       <button id="en" class="on" title="Show the English" data-i18n-title>EN</button>
       <button id="smaller" title="Smaller text" data-i18n-title>A−</button>
@@ -143,6 +145,7 @@
           const want = store("ui") || deviceLang() || d.ui || "en";
           if (want !== uiLang) useUiLang(want);
           $("snap").hidden = d.snap !== true;
+          $("fork-mark").hidden = d.fork_mark !== true; // fork: (this copy's evidence recorder on)
           showControls(d.control || null);
           const rtl = !!(d.lang && d.lang.rtl);
           if (d.lang && d.lang.code) document.documentElement.lang = d.lang.code;
@@ -246,6 +249,24 @@
         } finally {
           b.disabled = false;
           b.textContent = "📷";
+        }
+      };
+      // fork: a problem seen now (this copy's evidence recorder, fork/evidence.rs): the app keeps the frames it read
+      // around this moment and what the TVs were sent. Its own words: the page's dictionaries are the original's.
+      $("fork-mark").onclick = async () => {
+        const b = $("fork-mark");
+        const ar = (document.documentElement.lang || uiLang || "").startsWith("ar") || String(uiLang || "").startsWith("ar");
+        if (b.disabled) return;
+        b.disabled = true;
+        try {
+          const r = await fetch("fork/mark", { method: "POST", cache: "no-store" });
+          const d = await r.json();
+          b.textContent = d.ok ? `✓ ${d.n}` : "✕";
+          if (!d.ok) alert((ar ? "لم يُسجَّل: " : "Not marked: ") + (d.error || r.status));
+        } catch (e) {
+          b.textContent = "✕";
+        } finally {
+          setTimeout(() => { b.textContent = "🚩"; b.disabled = false; }, 1500);
         }
       };
     </script>

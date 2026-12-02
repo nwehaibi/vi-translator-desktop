@@ -312,6 +312,7 @@ impl Ocr {
     /// The words of the given rows of the crop (see `subtitle_rows`), read by the engine's recognizer alone, the
     /// rows' places taken as found: None when the engine has no recognizer of its own.
     pub fn recognize_rows(&self, crop: &Crop, rows: &[(u32, u32, u32, u32)]) -> Option<Vec<Word>> {
+        let _fork = crate::fork::linelog::ocr_timer(self.one_pass, crop.w, crop.h); // fork: measurement log (each read's reader and time, its picture's preparation with it)
         let mut bgra = crop.rgba.clone();
         for p in bgra.chunks_exact_mut(4) {
             p.swap(0, 2);
@@ -521,12 +522,14 @@ impl Ocr {
 
     /// The crop's lines of text, each as it lies (`TextEngine::read_lines`), in the crop's pixels.
     pub fn lines_with(&self, crop: &Crop, mode: Prep) -> Result<Vec<TextLine>> {
+        let _fork = crate::fork::linelog::ocr_timer(self.one_pass, crop.w, crop.h); // fork: measurement log (each read's reader and time, its picture's preparation with it)
         let (bgra, w, h, back) = Self::preprocess(crop, mode, self.engine.max_dim());
         let scaled = |p: [f64; 2]| [p[0] * back, p[1] * back];
         Ok(self.engine.read_lines(&bgra, w, h)?.into_iter().map(|l| TextLine { t: l.t, l: scaled(l.l), r: scaled(l.r), h: l.h * back }).collect())
     }
 
     pub fn recognize_with(&self, crop: &Crop, mode: Prep) -> Result<Vec<Word>> {
+        let _fork = crate::fork::linelog::ocr_timer(self.one_pass, crop.w, crop.h); // fork: measurement log (each read's reader and time, its picture's preparation with it)
         let (bgra, w, h, back) = Self::preprocess(crop, mode, self.engine.max_dim());
         Ok(self
             .engine

@@ -490,11 +490,13 @@ impl Pages {
 
     /// Is the page on screen? Whatever `present` found (handed on to `read`), or None.
     pub fn present(&self, id: &str, frame: &FrameData, ocr: &Ocr) -> Option<serde_json::Value> {
+        let _fork = crate::fork::linelog::page_timer(id, "present"); // fork: measurement log (each page's check, timed)
         Some(self.call(id, "present", frame, Some(ocr), &serde_json::Value::Null)).filter(|v| !v.is_null() && v != &serde_json::Value::Bool(false))
     }
 
     /// Read the page into a layout the overlay draws.
     pub fn read(&self, id: &str, frame: &FrameData, ocr: &Ocr, found: &serde_json::Value) -> Option<ScreenLayout> {
+        let _fork = crate::fork::linelog::page_timer(id, "read"); // fork: measurement log (each page's read, timed)
         // (the page's text read with the reader its switch is set to: the system's by default, the parts that ask
         // for the accurate one with it — `accurate`)
         let v = self.call(id, "read", frame, Some(self.reader_for(id, ocr)), found);

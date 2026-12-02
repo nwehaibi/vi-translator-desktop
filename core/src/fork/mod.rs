@@ -1,0 +1,43 @@
+//! The Xbox fork's own additions (see FORK.md at the top of the repository).
+//!
+//! Everything here is new code kept out of the original files, so updates from the original app merge
+//! without conflicts; the original files only call into it from small hooks marked `// fork:`. None of
+//! it changes how the app reads, translates or shows anything unless a switch in `fork-settings.json`
+//! turns it on (all switches are off by default).
+//!
+//! - `settings`: the fork's switches (`fork-settings.json` in the app's data folder);
+//! - `linelog`: the per-line measurement log (Phase 0.1): what happened to each line read, and why a
+//!   line was lost when it was;
+//! - `tv_timing`: when a TV was sent a line and when it drew it (Phase 0.4);
+//! - `cpu`: how much of the CPU this app and the whole system use (the log's per-second readings, for
+//!   the timing settings' calibration, Phase 0.6);
+//! - `timeline`: each line's timeline for the log (its English appearing and going between two frames, its
+//!   OCR blinks, text on screen nothing was read of);
+//! - `advise`: the log's analyzer (sync, lines lost, misreadings, flicker, and advice on the five timing
+//!   settings, with how sure it is);
+//! - `presence`: text in an area from its pixels only (the log's unread-text finder: a line on screen the
+//!   OCR read nothing of, an OCR blink told from the text going);
+//! On this copy of 2.0.3 (FORK.md, "الانتقال إلى 2.0.3"), the parts below come back phase by phase, each re-made
+//! for 2.0.3's own reading (its pages, its phone read whole, its buttons page) and proven against it first; until
+//! then their switches stay in fork-settings.json as the player set them, and do nothing:
+//! - `xbox_pages`: the game's pages on Xbox (its layer over the game's pages script, while the picture comes
+//!   from an Xbox and its switch is on);
+//! - `page_keep`: on Xbox, a followed page's title, tabs and buttons kept from one read to the next while
+//!   their picture is the same (the original's own rule for the page's lines);
+//! - `phone_fix`: the phone on Xbox (found in a scene's colour cast, a steady size, its colours as the TV shows the
+//!   game, a message kept while it's on the screen);
+//! - `hud`: this copy's own overlays on Xbox beside the subtitles (the game's interaction prompts at the bottom right);
+//! - `contain`: this copy's parts on the reading's path held apart from it (a fault in one turns that part off for the
+//!   session, logged; the original's reading goes on);
+//! - `evidence`: evidence for the field tests (the state each TV is sent, a page's checks, the phone's pieces
+//!   as read, in the measurement log; a moment marked, its frames and states saved by the app).
+
+pub mod advise;
+pub mod contain;
+pub mod cpu;
+pub mod evidence;
+pub mod linelog;
+pub mod presence;
+pub mod timeline;
+pub mod settings;
+pub mod tv_timing;

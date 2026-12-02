@@ -106,8 +106,10 @@
 
       async function poll() {
         let wait = 0;
+        let forkDrawing = null; // fork: (measurement log: the state being drawn, said to the PC if drawing it fails, below)
         try {
           const r = await timed(fetch(`tv.json?t=${encodeURIComponent(key)}&h=${encodeURIComponent(version)}`, { cache: "no-store" }), 6000);
+          const arrived = performance.now(); // fork: (measurement log, below)
           alive();
           if (r.status === 200) {
             const next = await timed(r.json(), 6000);
@@ -117,8 +119,21 @@
             const restarted = build !== null && next.build !== build;
             build = next.build;
             state = next;
+            if (r.headers.get("X-Ack") === "1") forkDrawing = version; // fork: (measurement log)
+            const forkT0 = performance.now(); // fork: (measurement log: the drawing's own time)
             AS.setLang(state.lang);
             draw();
+            forkDrawing = null; // fork: (drawn)
+            const forkJs = Math.round(performance.now() - forkT0); // fork: (measurement log)
+            // fork: while the PC's measurement log is on, tell it once this state is painted (two animation
+            // frames after drawing), with how long that took here since the answer arrived, and the drawing itself
+            if (r.headers.get("X-Ack") === "1") {
+              const drawn = version;
+              requestAnimationFrame(() => requestAnimationFrame(() => {
+                const ms = Math.round(performance.now() - arrived);
+                fetch(`tv/drawn?t=${encodeURIComponent(key)}&h=${encodeURIComponent(drawn)}&draw=${ms}&js=${forkJs}`, { cache: "no-store" }).catch(() => {});
+              }));
+            }
             if (restarted) location.reload();
           } else if (r.status !== 204) {
             // (sharing switched off, this TV removed in the app, or an older app without this page)
@@ -126,6 +141,8 @@
             wait = 2000;
           }
         } catch (e) {
+          // fork: measurement log: a fault while drawing a state (not the app gone) said to the PC; then as ever below
+          if (forkDrawing !== null) fetch(`tv/drawn?t=${encodeURIComponent(key)}&h=${encodeURIComponent(forkDrawing)}&error=${encodeURIComponent(String((e && e.message) || e).slice(0, 160))}`, { cache: "no-store" }).catch(() => {});
           // the app is closed or the PC is off: show nothing, keep trying
           if (state) { state = null; version = ""; clear(); }
           wait = 1000;
