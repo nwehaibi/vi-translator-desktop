@@ -513,6 +513,13 @@ pub struct GoldLine {
     pub text: String,
     #[serde(default)]
     pub short: Option<bool>,
+    /// A line whose start or end wasn't seen (fork_dialogue: a stretch the sampler didn't cover before or after it,
+    /// or the session's ends): the earliest it may have come up and the latest it may have gone. Its window is
+    /// widened to them; its time to show isn't measured, nor whether shown in time while it may still have been up.
+    #[serde(default)]
+    pub from_ms: Option<u64>,
+    #[serde(default)]
+    pub until_ms: Option<u64>,
 }
 
 fn load_gold(path: &Path) -> anyhow::Result<Vec<GoldLine>> {
@@ -557,7 +564,7 @@ fn edit_distance(a: &[char], b: &[char]) -> usize {
 
 /// How well `line` is found in `text` (a reading, maybe a block of stacked lines), 0..1: the best of
 /// the whole text and every run of about as many words.
-fn found_in(text: &str, line: &str) -> f64 {
+pub(crate) fn found_in(text: &str, line: &str) -> f64 {
     let (t, l) = (linelog::norm(text), linelog::norm(line));
     if l.is_empty() || t.is_empty() {
         return 0.0;
@@ -588,7 +595,8 @@ pub fn evaluate(events: &[Value], gold: &[GoldLine], start_unix: u64, rate: f64,
     let mut lines = Vec::new();
     let mut reasons: BTreeMap<String, u64> = BTreeMap::new();
     for g in gold {
-        let (from, to) = (at(g.start_ms).saturating_sub(200), at(g.end_ms) + 2500);
+        let (earliest, latest) = (g.from_ms.map_or(g.start_ms, |f| f.min(g.start_ms)), g.until_ms.map_or(g.end_ms, |u| u.max(g.end_ms)));
+        let (from, to) = (at(earliest).saturating_sub(200), at(latest) + 2500);
         let within = |ms: u64| ms >= from && ms <= to;
         let seen = of("seen").any(|e| e["area"] == g.area.as_str() && within(e["captured"].as_u64().unwrap_or(t(e))) && found_in(e["text"].as_str().unwrap_or(""), &g.text) >= ALIKE);
         // its line sent: the whole text or one of its parts
@@ -641,9 +649,12 @@ pub fn evaluate(events: &[Value], gold: &[GoldLine], start_unix: u64, rate: f64,
         if let Some(r) = &reason {
             *reasons.entry(r.clone()).or_default() += 1;
         }
-        let latency = visible.map(|s| s.0.saturating_sub(at(g.start_ms)));
+        // (its start seen: the time to show it; its end seen: how long it stayed after, and whether shown in time — shown
+        // while it may have been up still, unknown)
+        let latency = visible.filter(|_| g.from_ms.is_none()).map(|s| s.0.saturating_sub(at(g.start_ms)));
+        let on_time = visible.and_then(|s| if s.0 <= at(g.end_ms) { Some(true) } else if s.0 <= at(latest) { None } else { Some(false) });
         // how long its translation stayed after the English went (negative: taken down before, by the next line)
-        let linger = visible.filter(|s| s.1 != u64::MAX).map(|s| (s.0 + s.1) as i64 - at(g.end_ms) as i64);
+        let linger = visible.filter(|s| s.1 != u64::MAX && g.until_ms.is_none()).map(|s| (s.0 + s.1) as i64 - at(g.end_ms) as i64);
         // how well it was read: the closest reading sent of it
         let cer = sent
             .iter()
@@ -661,7 +672,7 @@ pub fn evaluate(events: &[Value], gold: &[GoldLine], start_unix: u64, rate: f64,
         lines.push(json!({
             "id": g.id, "area": g.area, "text": g.text, "short": short, "start_ms": g.start_ms, "end_ms": g.end_ms,
             "detected": seen || !sent.is_empty(), "translated": translated_ok, "shown": visible.is_some(),
-            "on_time": visible.map(|s| s.0 <= at(g.end_ms)), "latency_ms": latency,
+            "on_time": on_time, "latency_ms": latency, "start_seen": g.from_ms.is_none(), "end_seen": g.until_ms.is_none(),
             "shown_ms": visible.map(|s| if s.1 == u64::MAX { Value::Null } else { json!(s.1) }), "reason": reason,
             "cer": cer.map(|c| (c * 1000.0).round() / 1000.0), "seqs": seqs,
             "linger_ms": linger, "sends": sent.len(), "shows": shown.len(),
@@ -689,7 +700,10 @@ pub fn evaluate(events: &[Value], gold: &[GoldLine], start_unix: u64, rate: f64,
         .filter(|e| {
             let en = e["en"].as_str().unwrap_or("");
             let when = e["at"].as_u64().unwrap_or(t(e));
-            !gold.iter().any(|g| g.area == e["area"].as_str().unwrap_or("") && when + 500 >= at(g.start_ms) && when <= at(g.end_ms) + 3000 && found_in(en, &g.text) >= ALIKE)
+            !gold.iter().any(|g| {
+                let (earliest, latest) = (g.from_ms.map_or(g.start_ms, |f| f.min(g.start_ms)), g.until_ms.map_or(g.end_ms, |u| u.max(g.end_ms)));
+                g.area == e["area"].as_str().unwrap_or("") && when + 500 >= at(earliest) && when <= at(latest) + 3000 && found_in(en, &g.text) >= ALIKE
+            })
         })
         .map(|e| json!({ "area": e["area"], "seq": e["seq"], "en": e["en"], "t": e["t"] }))
         .collect();
@@ -706,6 +720,7 @@ pub fn evaluate(events: &[Value], gold: &[GoldLine], start_unix: u64, rate: f64,
             "lines": n, "D": rate(count("detected")), "T": rate(count("translated")), "S": rate(count("shown")),
             "S_on_time": rate(sel.iter().filter(|l| l["on_time"] == true).count() as f64),
             "S_late": rate(sel.iter().filter(|l| l["on_time"] == false).count() as f64),
+            "S_timing_unknown": rate(sel.iter().filter(|l| l["shown"] == true && l["on_time"].is_null()).count() as f64),
             "latency_ms": { "p50": pct(0.5), "p90": pct(0.9), "n": lat.len() },
             "cer_avg": if cers.is_empty() { Value::Null } else { json!((cers.iter().sum::<f64>() / cers.len() as f64 * 1000.0).round() / 1000.0) },
             // (after the English went; sent to the translator and shown, a line: more than once is a line
@@ -1299,9 +1314,9 @@ mod tests {
     fn fork_the_measurement_follows_each_reference_line() {
         let s = 1_000_000u64; // the video's start (Unix ms)
         let gold = vec![
-            GoldLine { id: json!(1), area: "subtitles".into(), start_ms: 1000, end_ms: 3000, text: "Meet me at the docks.".into(), short: None },
-            GoldLine { id: json!(2), area: "subtitles".into(), start_ms: 4000, end_ms: 4600, text: "No.".into(), short: None },
-            GoldLine { id: json!(3), area: "subtitles".into(), start_ms: 5000, end_ms: 6000, text: "Get in the car, now!".into(), short: None },
+            GoldLine { id: json!(1), area: "subtitles".into(), start_ms: 1000, end_ms: 3000, text: "Meet me at the docks.".into(), short: None, from_ms: None, until_ms: None },
+            GoldLine { id: json!(2), area: "subtitles".into(), start_ms: 4000, end_ms: 4600, text: "No.".into(), short: None, from_ms: None, until_ms: None },
+            GoldLine { id: json!(3), area: "subtitles".into(), start_ms: 5000, end_ms: 6000, text: "Get in the car, now!".into(), short: None, from_ms: None, until_ms: None },
         ];
         let events = vec![
             ev("seen", json!({ "area": "subtitles", "text": "Meet me at the docks.", "captured": s + 1050, "t": s + 1100 })),
@@ -1336,5 +1351,33 @@ mod tests {
         assert_eq!(r["lines"][0]["linger_ms"], 50);
         assert_eq!((r["lines"][0]["sends"].as_u64(), r["lines"][0]["shows"].as_u64()), (Some(1), Some(1)));
         assert_eq!(r["summary"]["sends_avg"], 1.0);
+    }
+
+    #[test]
+    fn fork_a_line_whose_start_or_end_wasnt_seen_is_measured_within_what_is_known() {
+        let s = 1_000_000u64;
+        // first seen at 5000, after a stretch not seen from 2000; last seen at 7000, then not seen again until 9000
+        let unsure = |from_ms, until_ms| {
+            vec![GoldLine { id: json!(1), area: "subtitles".into(), start_ms: 5000, end_ms: 7000, text: "Let me make something clear.".into(), short: None, from_ms, until_ms }]
+        };
+        let events = vec![
+            // the app saw it at 3500, before the reference did: it was up then
+            ev("seen", json!({ "area": "subtitles", "text": "Let me make something clear.", "captured": s + 3500, "t": s + 3550 })),
+            ev("sent", json!({ "area": "subtitles", "seq": 1, "en": "Let me make something clear.", "parts": [], "at": s + 3500, "t": s + 3560 })),
+            ev("translated", json!({ "area": "subtitles", "seq": 1, "ok": true, "hit": false, "t": s + 7600 })),
+            ev("shown", json!({ "area": "subtitles", "seq": 1, "en": "Let me make something clear.", "at": s + 3500, "late": false, "t": s + 7620 })),
+            ev("hidden", json!({ "area": "subtitles", "seq": 1, "shown_ms": 900, "t": s + 8520 })),
+        ];
+        let r = evaluate(&events, &unsure(Some(2000), Some(9000)), s, 1.0, 300);
+        let l = &r["lines"][0];
+        assert_eq!((l["detected"].as_bool(), l["shown"].as_bool()), (Some(true), Some(true)), "found where it may have been up");
+        assert!(l["latency_ms"].is_null() && l["linger_ms"].is_null(), "its start and end unknown: no time to show, no time after");
+        assert!(l["on_time"].is_null(), "shown after it was last seen, while it may have been up still: not judged");
+        assert_eq!(r["summary"]["S_timing_unknown"], 1.0);
+        assert_eq!(r["wrong_displays"], 0);
+        // the same, all of it seen: the app's reading before it came up isn't its; shown after it went, late
+        let r = evaluate(&events, &unsure(None, None), s, 1.0, 300);
+        assert_eq!((r["lines"][0]["detected"].as_bool(), r["lines"][0]["shown"].as_bool()), (Some(false), Some(false)));
+        assert_eq!(r["lines"][0]["reason"], "not_seen");
     }
 }
