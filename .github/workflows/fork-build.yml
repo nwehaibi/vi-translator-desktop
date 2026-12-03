@@ -95,6 +95,19 @@ jobs:
         if: github.event_name != 'workflow_dispatch' || inputs.tests
         run: cargo test --target "$TARGET" --manifest-path core/Cargo.toml
 
+      # (the dialogue sampler on Windows, its thread at the lowest priority there: 60 lines handed over in real time with
+      # no other load, all cores but one busy, and all of them; every line in a saved picture or inside a stretch the index
+      # says it didn't see, with its cause; with a core to spare, every line in a picture. What handing a frame over costs
+      # the capture's thread is printed. The test binary the step above built: FORK.md, «عيّنات منطقة الحوار والمرجع المستقل»)
+      - name: The dialogue sampler under CPU load
+        if: github.event_name != 'workflow_dispatch' || inputs.tests
+        env:
+          VIT_SAMPLER_REPORT: ${{ runner.temp }}/sampler-load.json
+        run: |
+          set -euo pipefail
+          cargo test --target "$TARGET" -p vi-translator fork_sampler_in_real_time -- --ignored --nocapture
+          cat "$(cygpath -u "$VIT_SAMPLER_REPORT")"
+
       # (on 2.0.3 the Xbox window's 1920 × 1080 picture, fork_picture.rs, comes back with the Xbox phase, its test on a
       # real window with it: FORK.md, "الانتقال إلى 2.0.3")
 

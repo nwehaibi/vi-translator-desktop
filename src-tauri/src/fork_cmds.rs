@@ -7,13 +7,14 @@ use vi_translator_core::fork::{linelog, settings};
 pub const NOTIFY_ONLY: &str = "This copy (Xbox) doesn't install updates of the original app: they come merged into its own builds.";
 
 /// Apply the fork's switches (at start and after a change): the measurement log on or off, the game pages' Xbox layer,
-/// the evidence recorder's. (On 2.0.3 the prompts' and the vehicle card's switches come back with their phase: kept in
+/// the evidence recorder's, the dialogue sampler's. (On 2.0.3 the prompts' and the vehicle card's switches come back with their phase: kept in
 /// fork-settings.json as the player set them meanwhile, never reset.)
 pub fn apply(data_dir: &std::path::Path, s: &settings::ForkSettings) {
     linelog::configure_file(s.line_log.then(|| data_dir.join(linelog::DIR)), s.line_log_mb);
     vi_translator_core::fork::xbox_pages::set_fixes_off(s.xbox_fixes_off);
     vi_translator_core::fork::xbox_pages::set_switch(s.xbox_pages);
     vi_translator_core::fork::evidence::set_on(s.evidence);
+    crate::fork_sampler::configure(s.dialogue_sampler.then(|| data_dir.join(crate::fork_sampler::DIR)), s.dialogue_sampler_mb);
 }
 
 /// The process's TLS crypto provider, installed at the start of the program (rustls' own remedy, its
@@ -58,6 +59,23 @@ pub fn fork_settings_set(webview: tauri::Webview, value: settings::ForkSettings)
 pub fn fork_open_log_folder(webview: tauri::Webview) -> Result<String, String> {
     crate::main_only(&webview)?;
     let dir = crate::data_dir().join(linelog::DIR);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    crate::debug_frames::open_folder(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.display().to_string())
+}
+
+/// What the dialogue sampler is doing (fork_sampler.rs): its session's folder, pictures saved, stretches not covered.
+#[tauri::command]
+pub fn fork_sampler_status(webview: tauri::Webview) -> Result<serde_json::Value, String> {
+    crate::main_only(&webview)?;
+    Ok(crate::fork_sampler::status())
+}
+
+/// Open the dialogue samples' folder (`dialogue-samples` in the app's data folder). Its path.
+#[tauri::command]
+pub fn fork_open_samples_folder(webview: tauri::Webview) -> Result<String, String> {
+    crate::main_only(&webview)?;
+    let dir = crate::data_dir().join(crate::fork_sampler::DIR);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     crate::debug_frames::open_folder(&dir).map_err(|e| e.to_string())?;
     Ok(dir.display().to_string())

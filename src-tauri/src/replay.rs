@@ -8,7 +8,8 @@
 //!   collecting every line's way. On a working copy of the app's data and translation memory (or of the
 //!   folders given: a frozen copy, for runs to compare): the originals are only read, never changed. The
 //!   cached downloads (shared translations, layout words) are used as the app uses them; nothing is
-//!   downloaded. With `--gold`, measured against the lines really on screen.
+//!   downloaded. With `--gold`, measured against the lines really on screen. With `--sampler <folder>`, the dialogue
+//!   sampler on (fork_sampler.rs), its session in that folder: what it costs the reading, measured.
 //! - `--evaluate <events.jsonl> --gold gold.json [--report report.json]`: the same measurement of a log
 //!   written before (a replay's events, or the app's own lines.log from a recorded session, with
 //!   `--start <video start, Unix ms>`).
@@ -50,6 +51,10 @@ pub fn cli(args: &[String]) -> Option<i32> {
     if let Some(code) = crate::fork_isolated::cli(args) {
         return Some(code);
     }
+    // `--fork-dialogue-reference` / `--fork-dialogue-report`: the dialogue samples' reference, and a session measured against it (fork_dialogue.rs)
+    if let Some(code) = crate::fork_dialogue::cli(args) {
+        return Some(code);
+    }
     // `--fork-xbox-layer`, with the original's own tools (`--read-pages <folder> [--paddle] [--full]`): the game's pages
     // read as the app reads them on an Xbox — this copy's layer on, an Xbox the source — to compare a script with it and
     // without it on the same saved frames (then on to the original's tool)
@@ -86,6 +91,7 @@ pub fn cli(args: &[String]) -> Option<i32> {
             data: opt("--data").map(PathBuf::from).unwrap_or_else(crate::data_dir),
             db: opt("--db").map(PathBuf::from).unwrap_or_else(crate::db_dir),
             min_visible_ms: num("--min-visible", 300.0) as u64,
+            sampler: opt("--sampler").map(PathBuf::from),
         };
         return Some(finish(replay(&video, &o)));
     }
@@ -147,6 +153,8 @@ struct ReplayOptions {
     data: PathBuf,
     db: PathBuf,
     min_visible_ms: u64,
+    /// the dialogue sampler on, into this folder (`--sampler <folder>`: to measure what it costs; off otherwise)
+    sampler: Option<PathBuf>,
 }
 
 // ------------------------------------------------------------------------------------- settings
@@ -291,6 +299,8 @@ fn replay(video: &str, o: &ReplayOptions) -> anyhow::Result<()> {
     // (this copy's switches as the app applies them at start: the Xbox layer, its fixes; the log is the collector's)
     let mut fork = vi_translator_core::fork::settings::load(&paths.data);
     fork.line_log = false;
+    // (the dialogue sampler only when asked, with `--sampler`: not because the copied settings have it on)
+    fork.dialogue_sampler = false;
     crate::fork_cmds::apply(&paths.data, &fork);
     let mut cfg = Config::load(&paths.config);
     // (nothing downloaded: the cached downloads only)
@@ -305,6 +315,10 @@ fn replay(video: &str, o: &ReplayOptions) -> anyhow::Result<()> {
     let lang = cfg.target_lang.clone();
     let engine_id = cfg.engine.clone();
     let cfg = Arc::new(Mutex::new(cfg));
+    crate::fork_sampler::watch(cfg.clone());
+    if let Some(dir) = &o.sampler {
+        crate::fork_sampler::configure(Some(dir.clone()), crate::fork_sampler::CAP_MB.2);
+    }
     let memory = Arc::new(Mutex::new(Memory::load(paths.db.clone(), &lang)));
     let sink: Arc<dyn Sink> = Arc::new(NoSink);
     let events = Arc::new(Mutex::new(Vec::new()));
@@ -353,7 +367,10 @@ fn replay(video: &str, o: &ReplayOptions) -> anyhow::Result<()> {
                 }
                 n += 1;
                 linelog::note_captured(n, w, h);
-                *latest.lock().unwrap() = Some(Arc::new(FrameData { w, h, rgba: buf, seq: n }));
+                let frame = Arc::new(FrameData { w, h, rgba: buf, seq: n });
+                // (the dialogue sampler as at the capture's publish point: on with `--sampler`, to measure what it costs)
+                crate::fork_sampler::offer(&frame);
+                *latest.lock().unwrap() = Some(frame);
             }
             done.store(true, Ordering::Relaxed);
             n
@@ -398,6 +415,11 @@ fn replay(video: &str, o: &ReplayOptions) -> anyhow::Result<()> {
     }
     let frames = decoder.join().unwrap_or(0);
     let _ = child.wait();
+    // (the sampler's session ended — it says so in its index — before the CPU is read: what it did is in the run's)
+    if o.sampler.is_some() {
+        crate::fork_sampler::configure(None, crate::fork_sampler::CAP_MB.2);
+        std::thread::sleep(Duration::from_millis(600));
+    }
     // the CPU over the run: this app's (the reading, the translator, taking the frames) and everything's
     // (ffmpeg's decoding too, standing in for the capture)
     let wall_ms = wall0.elapsed().as_secs_f64() * 1000.0;
@@ -424,6 +446,9 @@ fn replay(video: &str, o: &ReplayOptions) -> anyhow::Result<()> {
         "video": video, "fps": fps, "rate": o.rate, "engine": engine_id, "app": vi_translator_core::VERSION, "start_unix_ms": start,
         "settings": settings, "cpu": cpu, "reads": reads_summary(&events),
     });
+    if o.sampler.is_some() {
+        report["sampler"] = crate::fork_sampler::status();
+    }
     if let Some(gold) = &o.gold {
         let gold = load_gold(gold)?;
         let ev = evaluate(&events, &gold, start, o.rate, o.min_visible_ms);

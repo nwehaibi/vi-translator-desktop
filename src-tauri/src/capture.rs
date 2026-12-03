@@ -354,7 +354,9 @@ impl Shared {
         };
         let seq = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
         vi_translator_core::fork::linelog::note_captured(seq, w, h); // fork: measurement log
-        *self.frame.lock().unwrap() = Some(Arc::new(FrameData { w, h, rgba, seq }));
+        let frame = Arc::new(FrameData { w, h, rgba, seq });
+        crate::fork_sampler::offer(&frame); // fork: the dialogue sampler (fork_sampler.rs; off: one atomic load, never waits)
+        *self.frame.lock().unwrap() = Some(frame);
     }
     /// Store a preview frame (small RGBA; the preview thread turns it into JPEG).
     pub fn put_preview(&self, f: FrameData) {

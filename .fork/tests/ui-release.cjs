@@ -15,7 +15,9 @@
 // - Source → "Game picture 1920 × 1080 (this copy)": there for the Xbox window only, under "Part of the
 //   window"; its switch saves and sets; the stream's own resolution and the picture the reading gets told
 //   apart; "all checked" only when the app says so — a check that couldn't be made is said; a part of the
-//   window chosen by hand turns it off (the window keeping its size).
+//   window chosen by hand turns it off (the window keeping its size);
+// - the dialogue sampler (fork_sampler.rs): off by default, its switch and limit saved, its folder asked for, what it saved
+//   said under it.
 //
 //   node .fork/tests/ui-release.cjs <fixture.json>
 // fixture.json: `cargo run -q --manifest-path core/Cargo.toml --example fork_window_fixture` (the app's default
@@ -72,7 +74,7 @@ async function run(browser, { dev, lang, update = null, source = "" }) {
   await page.addInitScript(
     ({ dev, config, langs, schema, update, pictures }) => {
       window.__calls = [];
-      let fork = { line_log: false, line_log_mb: 16, install_upstream_updates: false, xbox_picture_1080: false, xbox_pages: false };
+      let fork = { line_log: false, line_log_mb: 16, install_upstream_updates: false, xbox_picture_1080: false, xbox_pages: false, dialogue_sampler: false, dialogue_sampler_mb: 3072 };
       let pic = pictures.off;
       const answers = {
         get_config: config,
@@ -103,6 +105,9 @@ async function run(browser, { dev, lang, update = null, source = "" }) {
         fork_open_log_folder: "C:/data",
         fork_evidence_mark: 1,
         fork_open_evidence_folder: "C:/data/fork-evidence",
+        // (the dialogue sampler: on once its switch is, a session's pictures counted)
+        fork_sampler_status: () => (fork.dialogue_sampler ? { on: true, folder: "C:/data/dialogue-samples/2026-12-03_06-00-00Z", saved: 1234, bytes: 70 * 1048576, uncovered: 2, stopped: null } : { on: false }),
+        fork_open_samples_folder: "C:/data/dialogue-samples",
         fork_picture_status: () => pic,
         fork_picture_set: (a) => {
           fork = { ...fork, xbox_picture_1080: !!a.on };
@@ -179,6 +184,34 @@ async function run(browser, { dev, lang, update = null, source = "" }) {
   await page.click("#fork-ev-mark", { timeout: 3000 }).catch(() => {});
   const marked = await page.waitForFunction(() => window.__calls.some((c) => c[0] === "fork_evidence_mark"), null, { timeout: 3000 }).then(() => true).catch(() => false);
   check(marked, `${label}: the button marks a moment`);
+  // the dialogue sampler: its switch saves it (off by default), its limit is kept within 0.5 to 64 GB and saved in MB,
+  // its folder button asks the app, and once on, what it has saved is said under it
+  for (const id of ["#fork-ds", "#fork-ds-gb", "#fork-ds-open"]) {
+    check(await page.isVisible(id), `${label}: ${id} can be seen on the Show on tab`);
+  }
+  check(!(await page.isChecked("#fork-ds")), `${label}: the dialogue samples are off by default`);
+  await page.click("#fork-ds", { timeout: 3000 }).catch(() => {});
+  const dsSaved = await page
+    .waitForFunction(() => window.__calls.some((c) => c[0] === "fork_settings_set" && c[1] && c[1].value && c[1].value.dialogue_sampler === true), null, { timeout: 5000 })
+    .then(() => true)
+    .catch(() => false);
+  check(dsSaved, `${label}: the switch saves the dialogue samples' setting`);
+  const dsLine = await page
+    .waitForFunction(() => /1234/.test(document.getElementById("fork-ds-status")?.textContent || ""), null, { timeout: 5000 })
+    .then(() => page.evaluate(() => document.getElementById("fork-ds-status").textContent))
+    .catch(() => "");
+  check(dsLine.includes("1234") && dsLine.includes("70") && (lang === "ar" ? dsLine.includes("صورة") : dsLine.includes("pictures")), `${label}: what the sampler saved is said (${dsLine.trim()})`);
+  await page.fill("#fork-ds-gb", "100");
+  await page.dispatchEvent("#fork-ds-gb", "change");
+  const dsMb = await page
+    .waitForFunction(() => window.__calls.some((c) => c[0] === "fork_settings_set" && c[1] && c[1].value && c[1].value.dialogue_sampler_mb === 65536), null, { timeout: 5000 })
+    .then(() => true)
+    .catch(() => false);
+  check(dsMb, `${label}: the samples' limit is kept at 64 GB at the most, saved in MB`);
+  await page.click("#fork-ds-open", { timeout: 3000 }).catch(() => {});
+  const dsOpen = await page.waitForFunction(() => window.__calls.some((c) => c[0] === "fork_open_samples_folder"), null, { timeout: 3000 }).then(() => true).catch(() => false);
+  check(dsOpen, `${label}: the folder button asks the app to open the samples' folder`);
+  await page.click("#fork-ds", { timeout: 3000 }).catch(() => {});
   await page.click("#fork-frames", { timeout: 3000 }).catch(() => {});
   const frames = await page.evaluate(() => [!!document.getElementById("dbg-save")?.checked, typeof cfg === "object" && cfg ? cfg.debug_save_frames : null]);
   check(frames[0] === true && frames[1] === true, `${label}: the frame saver's switch is the original's own (${frames})`);

@@ -11,7 +11,8 @@
 //   reading gets after the cut, told apart, and what was checked (src-tauri's fork_picture.rs);
 // - Game pages → "Game pages on Xbox (this copy)", above the game's own switches: the switch of this copy's
 //   Xbox layer over the game's pages script (core's fork/xbox_pages.rs), and whether the source is an Xbox;
-// - "Measurement (this copy)" again: the evidence recorder for field tests (src-tauri's fork_evidence.rs) and the
+// - "Measurement (this copy)" again: the evidence recorder for field tests (src-tauri's fork_evidence.rs), the dialogue
+//   sampler (src-tauri's fork_sampler.rs: its switch, its storage limit, its folder and what it has saved) and the
 //   original's own frame saver (Debugging's "Save frames to disk", driven through its own controls).
 (() => {
   const WORDS = {
@@ -108,6 +109,16 @@
         "أداة حفظ الإطارات في التطبيق الأصلي: صورة PNG كاملة للإطار المقروء على فترات، في مجلد جديد داخل Pictures\\VI Translator\\debug-frames كلما فُعّلت، مع ما عرضته المناطق والصفحة — وفي هذه النسخة أيضًا ما أُرسل إلى التلفاز (<frame>_tv.json). بضعة ميغابايت للإطار: للاختبارات القصيرة فقط.",
       "Every (s)": "كل (ثانية)",
       "Open the frames folder": "افتح مجلد الإطارات",
+      "Dialogue samples (to measure how complete the translation is)": "عيّنات منطقة الحوار (لقياس اكتمال الترجمة)",
+      "Keeps a gray picture of the dialogue region whenever it changes (at most every 150 ms) — whether or not the app found or read its text — with an index of every frame, every gap and its cause, in a folder of its own on this PC: to measure afterwards what the app translated and showed, missed, showed late or got wrong. No video and no sound; nothing leaves the PC. About 1 GB an hour at 1080p. Off by default.":
+        "يحفظ صورة رمادية لمنطقة الحوار كلما تغيّرت (مرة كل 150 مللي ثانية على الأكثر)، سواء وجد التطبيق نصها أو قرأه أم لا، مع فهرس لكل إطار ولكل فجوة وسببها، في مجلد خاص على هذا الجهاز: لتُقاس بها لاحقًا الأسطر التي ترجمها التطبيق وعرضها، وتلك التي فاتته أو تأخرت أو أخطأ فيها. بلا فيديو ولا صوت، ولا يخرج شيء من الجهاز. نحو 1 غيغابايت في الساعة بدقة 1080p. مطفأ افتراضيًا.",
+      "The most the samples' folder may hold (GB; saving stops there, and while the disk has less than 2 GB free)": "أقصى ما يحفظه مجلد العيّنات (غيغابايت؛ يتوقف الحفظ عنده، وحين تقل المساحة الحرة على القرص عن 2 غيغابايت)",
+      "Open the samples folder": "افتح مجلد العيّنات",
+      "{saved} pictures ({mb} MB) this session; stretches not covered: {uncovered}": "{saved} صورة ({mb} ميغابايت) في هذه الجلسة؛ فترات غير مغطاة: {uncovered}",
+      "Saving stopped: the samples' folder is at its limit": "توقف الحفظ: بلغ مجلد العيّنات حدّه الأقصى",
+      "Saving stopped: less than 2 GB free on the disk": "توقف الحفظ: المساحة الحرة على القرص أقل من 2 غيغابايت",
+      "Saving stopped for a while: the disk could not be written": "توقف الحفظ مؤقتًا: تعذّرت الكتابة على القرص",
+      "The samples: {e}": "العيّنات: {e}",
     },
   };
 
@@ -186,6 +197,12 @@
           <button class="btn" id="fork-ev-open">${esc(t("Open the evidence folder"))}</button>
         </div>
         <div class="muted small" id="fork-ev-status" style="margin:0"></div>
+        <label class="check" style="color:var(--text);font-weight:600;margin-top:14px"><input type="checkbox" id="fork-ds" ${s.dialogue_sampler ? "checked" : ""}/> ${esc(t("Dialogue samples (to measure how complete the translation is)"))}</label>
+        <div class="muted small" style="margin:-6px 0 0">${esc(t("Keeps a gray picture of the dialogue region whenever it changes (at most every 150 ms) — whether or not the app found or read its text — with an index of every frame, every gap and its cause, in a folder of its own on this PC: to measure afterwards what the app translated and showed, missed, showed late or got wrong. No video and no sound; nothing leaves the PC. About 1 GB an hour at 1080p. Off by default."))}</div>
+        <div class="field"><label>${esc(t("The most the samples' folder may hold (GB; saving stops there, and while the disk has less than 2 GB free)"))}</label><div class="inline">
+          <input type="number" id="fork-ds-gb" min="0.5" max="64" step="0.5" value="${((Number(s.dialogue_sampler_mb) || 3072) / 1024).toFixed(1)}" style="width:6em" /></div></div>
+        <button class="btn" id="fork-ds-open">${esc(t("Open the samples folder"))}</button>
+        <div class="muted small" id="fork-ds-status" style="margin:0"></div>
         <label class="check" style="color:var(--text);font-weight:600;margin-top:14px"><input type="checkbox" id="fork-frames" ${document.getElementById("dbg-save")?.checked ? "checked" : ""}/> ${esc(t("Save frames periodically (the original's tool)"))}</label>
         <div class="muted small" style="margin:-6px 0 0">${esc(t("The original's frame saver: a full-size PNG of the frame read every so often, into a new folder in Pictures\\VI Translator\\debug-frames each time it's turned on, with what the areas and the page showed — and, in this copy, what the TVs were sent (<frame>_tv.json). A few MB a frame: for short tests only."))}</div>
         <div class="field"><label>${esc(t("Every (s)"))}</label><div class="inline">
@@ -223,6 +240,19 @@
       }
     });
     sec.querySelector("#fork-ev-open").addEventListener("click", () => invoke("fork_open_evidence_folder").catch(() => {}));
+    // the dialogue sampler (fork-settings.json: dialogue_sampler, dialogue_sampler_mb; src-tauri's fork_sampler.rs)
+    sec.querySelector("#fork-ds").addEventListener("change", async (e) => {
+      await save({ dialogue_sampler: e.target.checked });
+      sec.querySelector("#fork-ds").checked = !!(settings && settings.dialogue_sampler);
+      samplerStatus();
+    });
+    sec.querySelector("#fork-ds-gb").addEventListener("change", async (e) => {
+      const mb = Math.min(Math.max(Math.round((Number(e.target.value) || 3) * 2) * 512, 512), 65536);
+      await save({ dialogue_sampler_mb: mb });
+      e.target.value = ((Number(settings && settings.dialogue_sampler_mb) || mb) / 1024).toFixed(1);
+    });
+    sec.querySelector("#fork-ds-open").addEventListener("click", () => invoke("fork_open_samples_folder").catch(() => {}));
+    samplerStatus();
     // the original's frame saver, through its own controls (Debugging, hidden in release builds: its own saving)
     sec.querySelector("#fork-frames").addEventListener("change", (e) => {
       const cb = document.getElementById("dbg-save");
@@ -240,6 +270,28 @@
     });
     sec.querySelector("#fork-frames-open").addEventListener("click", () => document.getElementById("dbg-open")?.click());
   }
+  // the dialogue sampler's line under its switch: pictures saved this session, stretches not covered, why it stopped
+  async function samplerStatus() {
+    const st = document.getElementById("fork-ds-status");
+    if (!st) return;
+    let v = null;
+    try {
+      v = await invoke("fork_sampler_status");
+    } catch (e) {
+      v = null;
+    }
+    if (!v || !v.on) {
+      st.textContent = v && v.error ? t("The samples: {e}", { e: v.error }) : "";
+      return;
+    }
+    const why = { cap: "Saving stopped: the samples' folder is at its limit", floor: "Saving stopped: less than 2 GB free on the disk", err: "Saving stopped for a while: the disk could not be written" }[v.stopped];
+    const line = t("{saved} pictures ({mb} MB) this session; stretches not covered: {uncovered}", { saved: v.saved || 0, mb: Math.round((v.bytes || 0) / 1048576), uncovered: v.uncovered || 0 });
+    st.textContent = why ? `${t(why)} — ${line}` : v.error ? `${line} — ${t("The samples: {e}", { e: v.error })}` : line;
+  }
+  setInterval(() => {
+    const st = document.getElementById("fork-ds-status");
+    if (st && st.offsetParent !== null && settings && settings.dialogue_sampler) samplerStatus();
+  }, 3000);
   // (a moment saved, or not: told where)
   try {
     window.__TAURI__.event.listen("fork-evidence", (e) => {

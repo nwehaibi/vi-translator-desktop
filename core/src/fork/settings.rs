@@ -44,11 +44,29 @@ pub struct ForkSettings {
     pub xbox_prompts: bool,
     /// On an Xbox: a vehicle's card (over BACK, when a vehicle is looked at) translated beside the game's (fork/hud.rs).
     pub xbox_vehicle: bool,
+    /// The dialogue sampler (src-tauri's fork_sampler.rs): a gray picture of the dialogue region of the frames captured,
+    /// whenever it changed (at most every 150 ms), in `dialogue-samples` in the data folder, to measure what was on screen
+    /// against what the app translated. Off: nothing taken.
+    pub dialogue_sampler: bool,
+    /// The most the dialogue samples' folder may hold (all its sessions), in MB: 512 to 65536.
+    pub dialogue_sampler_mb: u32,
 }
 
 impl Default for ForkSettings {
     fn default() -> Self {
-        Self { line_log: false, line_log_mb: 16, install_upstream_updates: false, xbox_picture_1080: false, xbox_pages: false, evidence: false, xbox_fixes_off: false, xbox_prompts: false, xbox_vehicle: false }
+        Self {
+            line_log: false,
+            line_log_mb: 16,
+            install_upstream_updates: false,
+            xbox_picture_1080: false,
+            xbox_pages: false,
+            evidence: false,
+            xbox_fixes_off: false,
+            xbox_prompts: false,
+            xbox_vehicle: false,
+            dialogue_sampler: false,
+            dialogue_sampler_mb: 3072,
+        }
     }
 }
 
@@ -57,6 +75,7 @@ impl ForkSettings {
     pub fn sanitize(&mut self) {
         // (16 at the least: a session's file was 1 MB before parts, an older settings file keeps that)
         self.line_log_mb = self.line_log_mb.clamp(16, 64);
+        self.dialogue_sampler_mb = self.dialogue_sampler_mb.clamp(512, 65_536);
     }
 }
 
@@ -105,7 +124,8 @@ mod tests {
         // nothing there: everything off
         let s = load(&dir);
         assert_eq!(s, ForkSettings::default());
-        assert!(!s.line_log && !s.install_upstream_updates && !s.xbox_picture_1080 && !s.xbox_pages);
+        assert!(!s.line_log && !s.install_upstream_updates && !s.xbox_picture_1080 && !s.xbox_pages && !s.dialogue_sampler);
+        assert_eq!(s.dialogue_sampler_mb, 3072);
         assert!(!file(&dir).exists(), "loading writes nothing");
         // a switch turned on is saved and read back
         let saved = save(ForkSettings { line_log: true, line_log_mb: 500, ..s }).unwrap();
@@ -116,6 +136,8 @@ mod tests {
         std::fs::write(file(&dir), br#"{"line_log": true, "line_log_mb": 32, "install_upstream_updates": false}"#).unwrap();
         let old = load(&dir);
         assert!(old.line_log && old.line_log_mb == 32 && !old.xbox_picture_1080);
+        assert!(!old.dialogue_sampler && old.dialogue_sampler_mb == 3072, "the sampler off, its limit the default");
+        assert_eq!(save(ForkSettings { dialogue_sampler_mb: 10, ..old.clone() }).unwrap().dialogue_sampler_mb, 512, "512 MB at the least");
         // and a file with a switch this build doesn't know (a later copy's) still reads
         std::fs::write(file(&dir), br#"{"line_log": true, "xbox_picture_1080": true, "a_later_switch": 7}"#).unwrap();
         let later = load(&dir);

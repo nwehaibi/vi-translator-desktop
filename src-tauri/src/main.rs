@@ -39,6 +39,8 @@ mod replay;
 // fork: the evidence recorder for the field tests (see FORK.md)
 mod fork_evidence;
 mod fork_isolated; // fork: the experimental build on a data folder of its own (fork_isolated.rs)
+mod fork_sampler; // fork: the dialogue sampler (fork_sampler.rs)
+mod fork_dialogue; // fork: the dialogue reference and the session's measurement against it (fork_dialogue.rs)
 // PS5 remote play in the app (chiaki-ng)
 mod ps5;
 mod stream;
@@ -2039,6 +2041,7 @@ fn main() {
         let _ = loaded.save(&config_path());
     }
     let cfg = Arc::new(Mutex::new(loaded));
+    fork_sampler::watch(cfg.clone()); // fork: the dialogue sampler reads the dialogue areas from the settings (fork_sampler.rs)
     let saver = Arc::new(debug_frames::SaverState::default());
     let memory = Arc::new(Mutex::new(memory::Memory::load(db_dir(), &cfg.lock().unwrap().target_lang)));
     let shared = Arc::new(Shared::default());
@@ -2053,7 +2056,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState { cfg: cfg.clone(), shared: shared.clone(), saver: saver.clone(), memory: memory.clone(), update: update.clone() })
         // fork: the fork's commands (its switches, the measurement log, the evidence recorder; see FORK.md)
-        .invoke_handler(tauri::generate_handler![app_version, dev_build, dev_report, has_offline, memory_line, memory_probe, get_phone, get_buttons, update_status, install_update, lan_info, open_lan_page, find_tvs, connect_tv, list_tvs, set_tv_on, remove_tv, list_langs, list_sources, window_still, find_picture, vcam_status, sound_inputs, sound_status, set_snap_hotkey, back_to_game, get_config, save_config, page_options, settings_schema, list_windows, list_screens, list_fonts, get_screen, frame_saver_status, open_frames_folder, save_preview, open_previews_folder, take_snapshot, save_snapshot_render, open_snapshots_folder, perf_status, memory_status, memory_clear, open_xbox, ps5_status, ps5_sign_in, ps5_browser_sign_in, ps5_login_url, ps5_sign_in_address, ps5_set_account, ps5_wake, ps5_set_sound, ps5_sign_out, ps5_find, ps5_link, ps5_forget, ps5_login_pin, xbox_status, xbox_sign_in, xbox_cancel_sign_in, xbox_open_link, xbox_sign_out, xbox_consoles, xbox_choose, xbox_forget_console, xbox_set_sound, xbox_set_controllers, video_state, video_control, list_recordings, pick_video, fork_cmds::fork_settings_get, fork_cmds::fork_settings_set, fork_cmds::fork_open_log_folder, fork_cmds::fork_open_update_page, fork_evidence::fork_evidence_mark, fork_evidence::fork_open_evidence_folder])
+        .invoke_handler(tauri::generate_handler![app_version, dev_build, dev_report, has_offline, memory_line, memory_probe, get_phone, get_buttons, update_status, install_update, lan_info, open_lan_page, find_tvs, connect_tv, list_tvs, set_tv_on, remove_tv, list_langs, list_sources, window_still, find_picture, vcam_status, sound_inputs, sound_status, set_snap_hotkey, back_to_game, get_config, save_config, page_options, settings_schema, list_windows, list_screens, list_fonts, get_screen, frame_saver_status, open_frames_folder, save_preview, open_previews_folder, take_snapshot, save_snapshot_render, open_snapshots_folder, perf_status, memory_status, memory_clear, open_xbox, ps5_status, ps5_sign_in, ps5_browser_sign_in, ps5_login_url, ps5_sign_in_address, ps5_set_account, ps5_wake, ps5_set_sound, ps5_sign_out, ps5_find, ps5_link, ps5_forget, ps5_login_pin, xbox_status, xbox_sign_in, xbox_cancel_sign_in, xbox_open_link, xbox_sign_out, xbox_consoles, xbox_choose, xbox_forget_console, xbox_set_sound, xbox_set_controllers, video_state, video_control, list_recordings, pick_video, fork_cmds::fork_settings_get, fork_cmds::fork_settings_set, fork_cmds::fork_open_log_folder, fork_cmds::fork_open_update_page, fork_cmds::fork_sampler_status, fork_cmds::fork_open_samples_folder, fork_evidence::fork_evidence_mark, fork_evidence::fork_open_evidence_folder])
         .setup(move |app| {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.set_title(&fork_isolated::title(&format!("VI Translator {}", shown_version()))); // fork: says it's the experimental copy (fork_isolated.rs)
