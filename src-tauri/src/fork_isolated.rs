@@ -184,8 +184,8 @@ fn only_isolated_copy() -> bool {
                 if GetLastError() == ERROR_ALREADY_EXISTS {
                     return false;
                 }
-                // (held until the process ends)
-                std::mem::forget(h);
+                // (held until the process ends: a HANDLE isn't closed when it goes out of scope, and this one never is)
+                let _ = h;
                 true
             }
             Err(_) => false,

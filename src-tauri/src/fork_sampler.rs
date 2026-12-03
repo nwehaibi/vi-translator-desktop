@@ -808,7 +808,9 @@ impl Session {
         }
     }
 
-    /// A frame (published at `t`, Unix ms), with the region then (None: none).
+    /// A frame (published at `t`, Unix ms), with the region then (None: none). (The tests' way in: the sampler's thread
+    /// says how late it took the frame up, `frame_after`.)
+    #[cfg(test)]
     pub fn frame(&mut self, f: Arc<FrameData>, t: u64, region: Option<Region>) {
         self.frame_after(f, t, region, 0);
     }

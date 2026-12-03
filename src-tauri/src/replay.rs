@@ -10,6 +10,18 @@
 //!   cached downloads (shared translations, layout words) are used as the app uses them; nothing is
 //!   downloaded. With `--gold`, measured against the lines really on screen. With `--sampler <folder>`, the dialogue
 //!   sampler on (fork_sampler.rs), its session in that folder: what it costs the reading, measured.
+//! - `--replay-frames <timeline.json>` in place of `--replay-video`: saved frames played the same way, each at its own
+//!   size and on screen for its own time (`{"frames": [{"file", "at_ms"}…], "end_ms"}`, see `Timeline`), the capture
+//!   taking whatever is on screen at Capture FPS; the run starts once the reading is ready. A `replay_frame` event
+//!   each time the captures take another saved frame.
+//! - `--tv <file>` with either: the app's own TV server too, a TV paired with a key made up for the run, and the
+//!   TV page's address written to `<file>` for a browser to open (the run waits up to `--tv-wait` seconds, 60, for the
+//!   page's first drawing, and writes `<file>.done` when it's over): what the app sends the TV and when the page says
+//!   it drew it (`tv_state`, `tv_sent`, `tv_drawn`) in the run's events — the whole way, to the TV's drawing.
+//! - Either reads with the game pages' reader (PaddleOCR) as the app does — what the app reads with it on the PC: the
+//!   map's cards and place box, the instructions, the help box, the phone — when its models are in `--paddle <folder>`
+//!   (else the data folder's `ocr-models/pp-ocrv6-medium`); nothing is downloaded. Without them, the system's reader
+//!   reads those too (`replay_reader` in the events says which).
 //! - `--evaluate <events.jsonl> --gold gold.json [--report report.json]`: the same measurement of a log
 //!   written before (a replay's events, or the app's own lines.log from a recorded session, with
 //!   `--start <video start, Unix ms>`).
@@ -71,7 +83,8 @@ pub fn cli(args: &[String]) -> Option<i32> {
             1
         }
     };
-    if let Some(video) = opt("--replay-video") {
+    let source = opt("--replay-video").map(Source::Video).or_else(|| opt("--replay-frames").map(|t| Source::Frames(PathBuf::from(t))));
+    if let Some(source) = source {
         let sets = match settings_given(args) {
             Ok(s) => s,
             Err(e) => {
@@ -92,8 +105,11 @@ pub fn cli(args: &[String]) -> Option<i32> {
             db: opt("--db").map(PathBuf::from).unwrap_or_else(crate::db_dir),
             min_visible_ms: num("--min-visible", 300.0) as u64,
             sampler: opt("--sampler").map(PathBuf::from),
+            tv: opt("--tv").map(PathBuf::from),
+            tv_wait_s: num("--tv-wait", 60.0),
+            paddle: opt("--paddle").map(PathBuf::from),
         };
-        return Some(finish(replay(&video, &o)));
+        return Some(finish(replay(&source, &o)));
     }
     if let Some(events) = opt("--evaluate") {
         let Some(gold) = opt("--gold") else {
@@ -155,6 +171,26 @@ struct ReplayOptions {
     min_visible_ms: u64,
     /// the dialogue sampler on, into this folder (`--sampler <folder>`: to measure what it costs; off otherwise)
     sampler: Option<PathBuf>,
+    /// a TV too: its page's address written to this file (`--tv <file>`), and how long to wait for the page
+    tv: Option<PathBuf>,
+    tv_wait_s: f64,
+    /// the game pages' reader's models (`--paddle <folder>`; else the data folder's own, when they're there)
+    paddle: Option<PathBuf>,
+}
+
+/// What a replay plays: a video (`--replay-video`), or saved frames on a timeline (`--replay-frames`).
+enum Source {
+    Video(String),
+    Frames(PathBuf),
+}
+
+impl Source {
+    fn name(&self) -> String {
+        match self {
+            Source::Video(v) => v.clone(),
+            Source::Frames(t) => t.display().to_string(),
+        }
+    }
 }
 
 // ------------------------------------------------------------------------------------- settings
@@ -266,6 +302,8 @@ fn working_copy(work: &Path, data: &Path, db: &Path) -> anyhow::Result<Paths> {
     }
     // the offline translator's models: linked (read only), else copied
     link_tree(&data.join("models"), &wdata.join("models"))?;
+    // (and the game pages' reader's, the same way: see `start_page_reader`)
+    link_tree(&data.join("ocr-models"), &wdata.join("ocr-models"))?;
     for e in std::fs::read_dir(&db).into_iter().flatten().flatten() {
         if e.path().is_file() {
             std::fs::copy(e.path(), wdb.join(e.file_name()))?;
@@ -290,10 +328,196 @@ fn link_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+// ------------------------------------------------------------------------------------- saved frames, a TV
+
+/// Saved frames to replay (`--replay-frames <timeline.json>`): each on screen from its `at_ms` (the game's time, from
+/// the start) until the next one's, the last until `end_ms` (a second after it when not given). A frame's file is
+/// relative to the timeline's folder. Any other keys (what a frame is expected to show) are for whoever checks the run.
+#[derive(Deserialize)]
+struct Timeline {
+    frames: Vec<TimelineFrame>,
+    #[serde(default)]
+    end_ms: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct TimelineFrame {
+    file: PathBuf,
+    at_ms: u64,
+}
+
+/// A saved frame decoded: its size, its pixels (RGBA) and its file's name.
+struct Still {
+    w: u32,
+    h: u32,
+    rgba: Vec<u8>,
+    name: String,
+}
+
+/// The most a timeline's frames may take decoded (each file once).
+const STILLS_MAX_BYTES: usize = 8 << 30;
+
+/// A timeline's frames decoded (each file once), in order, each with when it goes on screen; and when the last goes.
+fn load_timeline(path: &Path) -> anyhow::Result<(Vec<(u64, Arc<Still>)>, u64)> {
+    let t: Timeline = serde_json::from_slice(&std::fs::read(path)?).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
+    anyhow::ensure!(!t.frames.is_empty(), "{}: no frames", path.display());
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let mut decoded: HashMap<PathBuf, Arc<Still>> = HashMap::new();
+    let (mut out, mut bytes, mut last) = (Vec::with_capacity(t.frames.len()), 0usize, 0u64);
+    for f in &t.frames {
+        anyhow::ensure!(f.at_ms >= last, "{}: the frames must be in time order ({} ms after {} ms)", path.display(), f.at_ms, last);
+        last = f.at_ms;
+        let file = if f.file.is_absolute() { f.file.clone() } else { dir.join(&f.file) };
+        let still = match decoded.get(&file) {
+            Some(s) => s.clone(),
+            None => {
+                let img = image::open(&file).map_err(|e| anyhow::anyhow!("{}: {e}", file.display()))?.to_rgba8();
+                let (w, h) = img.dimensions();
+                bytes += img.as_raw().len();
+                anyhow::ensure!(bytes <= STILLS_MAX_BYTES, "{}: its frames take more than {} GB decoded: split it", path.display(), STILLS_MAX_BYTES >> 30);
+                let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                let s = Arc::new(Still { w, h, rgba: img.into_raw(), name });
+                decoded.insert(file, s.clone());
+                s
+            }
+        };
+        out.push((f.at_ms, still));
+    }
+    let end = t.end_ms.unwrap_or(last + 1000).max(last + 1);
+    Ok((out, end))
+}
+
+/// The capture over saved frames: once `go` (the reading ready), at Capture FPS (× `rate`), whatever saved frame is on
+/// screen then, as a new frame each time (as the capture copies the window's picture each time), until `end_ms`; then
+/// the tail (`play_tail`). Each time the captures take another saved frame: a `replay_frame` event (and one, `tail`,
+/// when the tail starts). The frames played, the tail's aside.
+#[allow(clippy::too_many_arguments)]
+fn play_stills(
+    stills: Vec<(u64, Arc<Still>)>,
+    end_ms: u64,
+    fps: f64,
+    rate: f64,
+    tail_s: f64,
+    go: Arc<AtomicBool>,
+    latest: Arc<Mutex<Option<Arc<FrameData>>>>,
+    done: Arc<AtomicBool>,
+    start_unix: Arc<AtomicU64>,
+) -> std::thread::JoinHandle<u64> {
+    std::thread::spawn(move || {
+        while !go.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let t0 = Instant::now();
+        start_unix.store(linelog::unix_ms(), Ordering::Relaxed);
+        let (mut n, mut on) = (0u64, None::<usize>);
+        loop {
+            // (the n-th capture, in the game's time)
+            let at = n as f64 * 1000.0 / fps;
+            if at >= end_ms as f64 {
+                break;
+            }
+            let due = t0 + Duration::from_secs_f64(n as f64 / (fps * rate));
+            if let Some(wait) = due.checked_duration_since(Instant::now()) {
+                std::thread::sleep(wait);
+            }
+            let i = stills.partition_point(|(a, _)| (*a as f64) <= at).saturating_sub(1);
+            let s = &stills[i].1;
+            n += 1;
+            if on != Some(i) {
+                on = Some(i);
+                linelog::emit("replay_frame", json!({ "i": i, "at_ms": stills[i].0, "file": s.name, "w": s.w, "h": s.h, "seq": n }));
+            }
+            linelog::note_captured(n, s.w, s.h);
+            let frame = Arc::new(FrameData { w: s.w, h: s.h, rgba: s.rgba.clone(), seq: n });
+            crate::fork_sampler::offer(&frame);
+            *latest.lock().unwrap() = Some(frame);
+        }
+        let last = stills.last().map(|(_, s)| (s.w, s.h)).unwrap_or((0, 0));
+        linelog::emit("replay_frame", json!({ "i": stills.len(), "at_ms": end_ms, "file": "", "w": last.0, "h": last.1, "seq": n + 1, "tail": true }));
+        let played = n;
+        play_tail(&mut n, t0, fps, rate, tail_s, last, &latest);
+        done.store(true, Ordering::Relaxed);
+        played
+    })
+}
+
+/// After the last picture (a video's, a timeline's): black pictures, taken at the same pace for `tail_s` (the lines up
+/// end as when the game takes them away), as the capture takes any other. (Before, the tail went black and the last
+/// picture in turn, as fast as the reading asked: what was up at the very end came back in it.)
+fn play_tail(n: &mut u64, t0: Instant, fps: f64, rate: f64, tail_s: f64, (w, h): (u32, u32), latest: &Mutex<Option<Arc<FrameData>>>) {
+    let black = vec![0u8; (w * h * 4) as usize];
+    for _ in 0..(tail_s * fps).ceil() as u64 {
+        let due = t0 + Duration::from_secs_f64(*n as f64 / (fps * rate));
+        if let Some(wait) = due.checked_duration_since(Instant::now()) {
+            std::thread::sleep(wait);
+        }
+        *n += 1;
+        linelog::note_captured(*n, w, h);
+        let frame = Arc::new(FrameData { w, h, rgba: black.clone(), seq: *n });
+        crate::fork_sampler::offer(&frame);
+        *latest.lock().unwrap() = Some(frame);
+    }
+}
+
+/// A TV for a replay (`--tv <file>`): the app's own TV server on a free port, a TV paired with a key made up for the
+/// run (in the working copy's tvs.json), the TV page's address written to `file` for a browser to open; then a wait,
+/// up to `wait_s`, until the page says it drew its first state. What the app sends the TV, and when the page drew it,
+/// are then in the run's events (`tv_state`, `tv_sent`, `tv_drawn`).
+fn tv_for_replay(paths: &Paths, cfg: &Arc<Mutex<Config>>, live: &Arc<Live>, file: &Path, wait_s: f64, events: &Arc<Mutex<Vec<Value>>>) -> anyhow::Result<vi_translator_core::tv_server::TvServer> {
+    let _ = std::fs::remove_file(done_file(file));
+    let key = uuid::Uuid::new_v4().simple().to_string();
+    let list = paths.data.join("tvs.json");
+    std::fs::write(&list, serde_json::to_vec_pretty(&json!([{ "id": "replay-tv", "name": "Replay TV", "token": key, "off": false }]))?)?;
+    live.tvs.load(list);
+    let server = vi_translator_core::tv_server::TvServer::start(0, cfg.clone(), live.clone(), None)?;
+    let url = format!("http://127.0.0.1:{}/tv?t={key}", server.port);
+    std::fs::write(file, &url)?;
+    eprintln!("replay: the TV page's address is in {}: waiting for it (up to {wait_s} s)", file.display());
+    let until = Instant::now() + Duration::from_secs_f64(wait_s);
+    while !events.lock().unwrap().iter().any(|e| e["ev"] == "tv_drawn") {
+        anyhow::ensure!(Instant::now() < until, "the TV page didn't draw anything in {wait_s} s (open the address in {})", file.display());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    eprintln!("replay: the TV page is drawing");
+    Ok(server)
+}
+
+/// The game pages' reader (PaddleOCR: the pages' words, the map's cards, the phone), started as the app starts it when
+/// its reading starts (main.rs `ocr_loop`), from `dir` — only when its files are all there: a replay downloads nothing.
+/// Without them the pages are read without it (as every replay before this did). Whether it's on.
+fn start_page_reader(dir: &Path) -> bool {
+    // (ocr_paddle.rs's files, by name and size)
+    const FILES: [(&str, u64); 3] = [("pp-ocrv6_medium_det.onnx", 62_032_837), ("pp-ocrv6_medium_rec.onnx", 76_554_979), ("ppocrv6_dict.txt", 74_947)];
+    if !FILES.iter().all(|(f, n)| dir.join(f).metadata().is_ok_and(|m| m.len() == *n)) {
+        eprintln!("replay: the game pages' reader isn't on (its models aren't in {}: --paddle <folder>)", dir.display());
+        return false;
+    }
+    crate::ocr_paddle::start(dir.to_path_buf(), |m| eprintln!("replay: {m}"));
+    crate::ocr_paddle::wait()
+}
+
+/// Written when a replay with a TV is over (`<file>.done`): the page's recorder stops then.
+fn done_file(file: &Path) -> PathBuf {
+    let mut f = file.as_os_str().to_owned();
+    f.push(".done");
+    PathBuf::from(f)
+}
+
 // ------------------------------------------------------------------------------------- replay
 
-fn replay(video: &str, o: &ReplayOptions) -> anyhow::Result<()> {
-    let (w, h) = video_size(video)?;
+fn replay(source: &Source, o: &ReplayOptions) -> anyhow::Result<()> {
+    let video = &source.name();
+    // (saved frames: decoded before anything starts, so decoding takes nothing from the run)
+    let mut stills = match source {
+        Source::Frames(t) => Some(load_timeline(t)?),
+        Source::Video(_) => None,
+    };
+    // (the size of the black picture after the end: the video's, or the last saved frame's)
+    let (w, h) = match (source, &stills) {
+        (Source::Video(v), _) => video_size(v)?,
+        (_, Some((s, _))) => s.last().map(|(_, s)| (s.w, s.h)).expect("a timeline has frames"),
+        _ => unreachable!("frames are loaded"),
+    };
     let work = o.work.clone().unwrap_or_else(|| std::env::temp_dir().join(format!("vit-replay-{}", std::process::id())));
     let paths = working_copy(&work, &o.data, &o.db)?;
     // (this copy's switches as the app applies them at start: the Xbox layer, its fixes; the log is the collector's)
@@ -339,54 +563,75 @@ fn replay(video: &str, o: &ReplayOptions) -> anyhow::Result<()> {
         (o.fps.unwrap_or(f64::from(c.capture_fps.clamp(1, 60))), settings_in_use(&c))
     };
     eprintln!("replay: {video} ({w}x{h}, {fps} fps, ×{}), settings {settings}, working copy in {}", o.rate, work.display());
+    // (a TV too, with `--tv`: the app's server, and the run waits for the page)
+    let live = Arc::new(Live::default());
+    let tv = match &o.tv {
+        Some(file) => Some(tv_for_replay(&paths, &cfg, &live, file, o.tv_wait_s, &events)?),
+        None => None,
+    };
     let (cpu0, wall0) = (vi_translator_core::fork::cpu::now(), Instant::now());
 
     // frames at their own pace, the newest kept (as the capture does)
     let latest: Arc<Mutex<Option<Arc<FrameData>>>> = Arc::new(Mutex::new(None));
     let done = Arc::new(AtomicBool::new(false));
     let start_unix = Arc::new(AtomicU64::new(0));
-    let (mut child, mut pipe) = decode(video, fps)?;
-    let decoder = {
-        let (latest, done, start_unix) = (latest.clone(), done.clone(), start_unix.clone());
-        let rate = o.rate;
-        std::thread::spawn(move || {
-            let mut n = 0u64;
-            let mut t0 = None::<Instant>;
-            loop {
-                let mut buf = vec![0u8; (w * h * 4) as usize];
-                if pipe.read_exact(&mut buf).is_err() {
-                    break;
+    // (saved frames start once the reading is ready, below: a video's as it always has)
+    let go = Arc::new(AtomicBool::new(matches!(source, Source::Video(_))));
+    let (decoder, mut child) = match source {
+        Source::Video(_) => {
+            let (child, mut pipe) = decode(video, fps)?;
+            let (latest, done, start_unix) = (latest.clone(), done.clone(), start_unix.clone());
+            let (rate, tail_s) = (o.rate, o.tail_s);
+            let decoder = std::thread::spawn(move || {
+                let mut n = 0u64;
+                let mut t0 = None::<Instant>;
+                loop {
+                    let mut buf = vec![0u8; (w * h * 4) as usize];
+                    if pipe.read_exact(&mut buf).is_err() {
+                        break;
+                    }
+                    let t0 = *t0.get_or_insert_with(|| {
+                        start_unix.store(linelog::unix_ms(), Ordering::Relaxed);
+                        Instant::now()
+                    });
+                    let due = t0 + Duration::from_secs_f64(n as f64 / (fps * rate));
+                    if let Some(wait) = due.checked_duration_since(Instant::now()) {
+                        std::thread::sleep(wait);
+                    }
+                    n += 1;
+                    linelog::note_captured(n, w, h);
+                    let frame = Arc::new(FrameData { w, h, rgba: buf, seq: n });
+                    // (the dialogue sampler as at the capture's publish point: on with `--sampler`, to measure what it costs)
+                    crate::fork_sampler::offer(&frame);
+                    *latest.lock().unwrap() = Some(frame);
                 }
-                let t0 = *t0.get_or_insert_with(|| {
-                    start_unix.store(linelog::unix_ms(), Ordering::Relaxed);
-                    Instant::now()
-                });
-                let due = t0 + Duration::from_secs_f64(n as f64 / (fps * rate));
-                if let Some(wait) = due.checked_duration_since(Instant::now()) {
-                    std::thread::sleep(wait);
+                let played = n;
+                if let Some(t0) = t0 {
+                    play_tail(&mut n, t0, fps, rate, tail_s, (w, h), &latest);
                 }
-                n += 1;
-                linelog::note_captured(n, w, h);
-                let frame = Arc::new(FrameData { w, h, rgba: buf, seq: n });
-                // (the dialogue sampler as at the capture's publish point: on with `--sampler`, to measure what it costs)
-                crate::fork_sampler::offer(&frame);
-                *latest.lock().unwrap() = Some(frame);
-            }
-            done.store(true, Ordering::Relaxed);
-            n
-        })
+                done.store(true, Ordering::Relaxed);
+                played
+            });
+            (decoder, Some(child))
+        }
+        Source::Frames(_) => {
+            let (stills, end_ms) = stills.take().expect("loaded above");
+            (play_stills(stills, end_ms, fps, o.rate, o.tail_s, go.clone(), latest.clone(), done.clone(), start_unix.clone()), None)
+        }
     };
     linelog::emit("replay", json!({ "video": video, "fps": fps, "rate": o.rate, "engine": engine_id, "app": vi_translator_core::VERSION, "settings": settings }));
 
-    // the reading, as the app's (main.rs ocr_loop): the newest frame, the wait the reading asks for
+    // the reading, as the app's (main.rs ocr_loop): the game pages' reader (on the PC: the map's cards and place box,
+    // the instructions, the help box, the phone's chats and bubble — config.rs `default_reader_paddle`), then the
+    // newest frame, the wait the reading asks for
     Ocr::init_thread();
+    let page_reader = start_page_reader(&o.paddle.clone().unwrap_or_else(|| paths.data.join("ocr-models").join("pp-ocrv6-medium")));
+    linelog::emit("replay_reader", json!({ "page_reader": page_reader }));
     let ocr = Ocr::new()?;
-    let ctx = Context { cfg: cfg.clone(), live: Arc::new(Live::default()), memory: memory.clone(), sink, paths: paths.clone() };
+    let ctx = Context { cfg: cfg.clone(), live: live.clone(), memory: memory.clone(), sink, paths: paths.clone() };
     let mut reader = engine::start(ctx);
+    go.store(true, Ordering::Release);
     let mut last_seq = 0u64;
-    let mut ended_at: Option<Instant> = None;
-    let black = Arc::new(FrameData { w, h, rgba: vec![0u8; (w * h * 4) as usize], seq: u64::MAX / 2 });
-    let mut tail_seq = black.seq;
     loop {
         let mut frame = latest.lock().unwrap().clone();
         let give_up = Instant::now() + Duration::from_millis(120);
@@ -394,15 +639,9 @@ fn replay(video: &str, o: &ReplayOptions) -> anyhow::Result<()> {
             std::thread::sleep(Duration::from_millis(2));
             frame = latest.lock().unwrap().clone();
         }
-        // after the video: a black picture for the tail (the lines up end as when the game takes them away)
+        // (over once the tail's black pictures are taken too — `play_tail` — and there's nothing new to read)
         if done.load(Ordering::Relaxed) && frame.as_ref().is_none_or(|f| f.seq == last_seq) {
-            let at = *ended_at.get_or_insert_with(Instant::now);
-            if at.elapsed() >= Duration::from_secs_f64(o.tail_s) {
-                break;
-            }
-            tail_seq += 1;
-            linelog::note_captured(tail_seq, w, h);
-            frame = Some(Arc::new(FrameData { w, h, rgba: black.rgba.clone(), seq: tail_seq }));
+            break;
         }
         let wait = match &frame {
             Some(f) => {
@@ -414,7 +653,15 @@ fn replay(video: &str, o: &ReplayOptions) -> anyhow::Result<()> {
         std::thread::sleep(wait);
     }
     let frames = decoder.join().unwrap_or(0);
-    let _ = child.wait();
+    if let Some(c) = child.as_mut() {
+        let _ = c.wait();
+    }
+    // (the TV: a moment for its last drawing to be said, then its page told the run is over)
+    if let (Some(server), Some(file)) = (tv, &o.tv) {
+        std::thread::sleep(Duration::from_millis(1500));
+        server.stop();
+        let _ = std::fs::write(done_file(file), b"");
+    }
     // (the sampler's session ended — it says so in its index — before the CPU is read: what it did is in the run's)
     if o.sampler.is_some() {
         crate::fork_sampler::configure(None, crate::fork_sampler::CAP_MB.2);
@@ -1379,5 +1626,56 @@ mod tests {
         let r = evaluate(&events, &unsure(None, None), s, 1.0, 300);
         assert_eq!((r["lines"][0]["detected"].as_bool(), r["lines"][0]["shown"].as_bool()), (Some(false), Some(false)));
         assert_eq!(r["lines"][0]["reason"], "not_seen");
+    }
+
+    /// `--replay-frames`: each file decoded once (two moments of the same frame share it), relative to the timeline's
+    /// folder, each frame at its own size; the last up a second when no end is given, never past its own start; the
+    /// frames in time order, else nothing is played.
+    #[test]
+    fn fork_a_timelines_frames_are_decoded_once_and_played_in_time_order() {
+        let dir = std::env::temp_dir().join(format!("vit-timeline-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        image::RgbaImage::from_pixel(4, 2, image::Rgba([200, 10, 10, 255])).save(dir.join("a.png")).unwrap();
+        image::RgbaImage::from_pixel(3, 3, image::Rgba([10, 10, 200, 255])).save(dir.join("b.png")).unwrap();
+        let write = |name: &str, v: Value| {
+            let p = dir.join(name);
+            std::fs::write(&p, serde_json::to_vec(&v).unwrap()).unwrap();
+            p
+        };
+        let frames = json!([{ "file": "a.png", "at_ms": 0 }, { "file": "b.png", "at_ms": 300, "card": "what a check expects" }, { "file": "a.png", "at_ms": 600 }]);
+        let (stills, end) = load_timeline(&write("t.json", json!({ "frames": frames }))).unwrap();
+        assert_eq!(stills.iter().map(|(at, s)| (*at, s.w, s.h)).collect::<Vec<_>>(), vec![(0, 4, 2), (300, 3, 3), (600, 4, 2)]);
+        assert!(Arc::ptr_eq(&stills[0].1, &stills[2].1), "the same file is decoded once");
+        assert_eq!(&stills[0].1.rgba[..4], &[200, 10, 10, 255]);
+        assert_eq!(stills[1].1.name, "b.png");
+        assert_eq!(end, 1600, "the last frame up a second when no end is given");
+        assert_eq!(load_timeline(&write("t2.json", json!({ "frames": frames, "end_ms": 650 }))).unwrap().1, 650);
+        assert_eq!(load_timeline(&write("t3.json", json!({ "frames": frames, "end_ms": 100 }))).unwrap().1, 601, "never before the last frame's start");
+        let late = load_timeline(&write("t4.json", json!({ "frames": [{ "file": "a.png", "at_ms": 300 }, { "file": "b.png", "at_ms": 0 }] })));
+        assert!(late.is_err_and(|e| e.to_string().contains("time order")));
+        assert!(load_timeline(&write("t5.json", json!({ "frames": [] }))).is_err());
+        assert!(load_timeline(&write("t6.json", json!({ "frames": [{ "file": "c.png", "at_ms": 0 }] }))).is_err(), "a missing file");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// After the last picture: black pictures of its size, numbered on from it, taken at the capture's pace (not as
+    /// fast as the reading asks, and never the last picture again).
+    #[test]
+    fn fork_the_replays_tail_is_black_pictures_at_the_capture_pace() {
+        let latest = Mutex::new(Some(Arc::new(FrameData { w: 8, h: 4, rgba: vec![255; 8 * 4 * 4], seq: 10 })));
+        // (the capture at 50 a second, 10 pictures taken already: the tail's 6 are due 200, 220 … 300 ms after t0)
+        let (t0, mut n) = (Instant::now(), 10u64);
+        play_tail(&mut n, t0, 50.0, 1.0, 0.11, (8, 4), &latest);
+        let took = t0.elapsed();
+        assert_eq!(n, 16, "ceil(0.11 s × 50) pictures");
+        assert!(took >= Duration::from_millis(300), "at the capture's pace: {took:?}");
+        let last = latest.lock().unwrap().clone().unwrap();
+        assert_eq!((last.w, last.h, last.seq), (8, 4, 16));
+        assert!(last.rgba.iter().all(|&b| b == 0), "black");
+        // (and at twice the rate, twice as fast)
+        let (t0, mut n) = (Instant::now(), 0u64);
+        play_tail(&mut n, t0, 50.0, 2.0, 0.1, (8, 4), &latest);
+        assert_eq!(n, 5);
+        assert!(t0.elapsed() >= Duration::from_millis(40) && t0.elapsed() < Duration::from_millis(2000));
     }
 }
