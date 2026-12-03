@@ -98,11 +98,14 @@ jobs:
       # (the dialogue sampler on Windows, its thread at the lowest priority there: 60 lines handed over in real time with
       # no other load, all cores but one busy, and all of them; every line in a saved picture or inside a stretch the index
       # says it didn't see, with its cause; with a core to spare, every line in a picture. What handing a frame over costs
-      # the capture's thread is printed. The test binary the step above built: FORK.md, «عيّنات منطقة الحوار والمرجع المستقل»)
+      # the capture's thread is printed, and what happened around any stretch not covered (frames taken up late, slow
+      # saves). The busy loads again with the 2 frames' queue its keeper replaced, to compare (nothing asked of those).
+      # The test binary the step above built: FORK.md, «عيّنات منطقة الحوار والمرجع المستقل»)
       - name: The dialogue sampler under CPU load
         if: github.event_name != 'workflow_dispatch' || inputs.tests
         env:
           VIT_SAMPLER_REPORT: ${{ runner.temp }}/sampler-load.json
+          VIT_SAMPLER_BASELINE: "1"
         run: |
           set -euo pipefail
           cargo test --target "$TARGET" -p vi-translator fork_sampler_in_real_time -- --ignored --nocapture

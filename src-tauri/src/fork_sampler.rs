@@ -4,9 +4,12 @@
 //! app's reading: a frame is sampled whether or not its text was found, read or translated.
 //!
 //! - Frames are taken where the capture publishes them (capture.rs `Shared::put_full`, every source; the replay tool's
-//!   decoder too), handed over as they are — the frame's `Arc`, nothing copied — into a queue of `QUEUE`. A full queue
-//!   drops the frame there and then: the capture never waits for the sampler. Off (the default), the hook is one
-//!   atomic load.
+//!   decoder too), handed over as they are — the frame's `Arc`, nothing copied — to a keeper the sampler takes them
+//!   from. The capture never waits for the sampler: the keeper is only tried (taken by the sampler that very moment,
+//!   the frame isn't handed over), and a full one — the sampler held up — lets one of the frames waiting go to make
+//!   room: not the sampler's next, but the one whose going leaves the shortest stretch between the others and the new
+//!   one, so that what waits stays spread over the time the sampler is held up (a stall costs a coarser look at that
+//!   time, not the end of it). Off (the default), the hook is one atomic load.
 //! - The sampler's own thread, at the lowest priority, takes them: the dialogue region — the dialogue areas as the app
 //!   reads them, grown up for stacked lines, with the game's own dialogue place whatever the areas are set to — in
 //!   gray, at most `MAX_H` lines of the frame high. The frame is let go as soon as its region is copied. The picture is
@@ -14,16 +17,18 @@
 //!   150 ms apart, every line up for 300 ms is in a saved picture.
 //! - `index.jsonl` in the session's folder: every frame (saved; the same as the last one saved; changed but too soon
 //!   after it; not kept, and why), the frames the queue dropped, the time with no frames from the source, and every
-//!   stretch of more than `UNCOVERED_MS` with no picture kept and its causes. A time that isn't covered by the index
-//!   is no evidence of anything.
-//! - Within limits: a storage limit for the whole samples folder (all sessions), a floor of free disk space, at most
-//!   `QUEUE` + 1 frames held at a time. Nothing leaves the PC.
+//!   stretch of more than `UNCOVERED_MS` with no picture kept and its causes. A session takes every frame offered to it
+//!   before it ends (switched off, the frames still waiting are its own): its index goes to the last frame captured
+//!   while it was on. A time that isn't covered by the index is no evidence of anything.
+//! - Within limits: a storage limit for the whole samples folder (all sessions), a floor of free disk space, the frames
+//!   waiting `HELD` bytes at the most (`KEEP`: 2 to 8 of them, whatever their size) and the one being sampled. Nothing
+//!   leaves the PC.
 
+use std::collections::VecDeque;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, TryLockError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -33,8 +38,13 @@ use vi_translator_core::frame::FrameData;
 
 /// The samples' folder in the data folder: a folder per session in it.
 pub const DIR: &str = "dialogue-samples";
-/// The frames waiting for the sampler at the most (a full queue drops the newest at once: the capture never waits).
-const QUEUE: usize = 2;
+/// The frames waiting for the sampler: this many bytes of them at the most, and whatever their size at least and at
+/// most this many (1920 × 1080: 8; 2564 × 1580: 4; 3840 × 2160: 2). A full keeper lets one go (`thin_at`): the capture
+/// never waits. 8: the sampler held up 1.2 s (as on CI's Windows machine, its cores taken by threads of a higher
+/// priority), the frames it then gets are 226 ms apart at the most, under the 300 ms a line is promised by
+/// (`fork_a_held_up_sampler_…`).
+const HELD: usize = 64 << 20;
+const KEEP: (usize, usize) = (2, 8);
 /// A changed picture is saved this long after the last one saved at the least.
 pub const MIN_GAP_MS: u64 = 150;
 /// The most the mean gray of any 16 × 16 block may differ from the last picture saved, for a picture to be the same: the
@@ -129,13 +139,104 @@ struct Item {
     f: Arc<FrameData>,
     t: u64,
     region: u64,
+    /// the session it was offered to (`GEN` then)
+    of: u64,
+}
+
+/// The frames waiting for the sampler, the oldest first: the hook puts them in, the sampler's thread takes them out.
+struct Keeper {
+    q: Mutex<VecDeque<Item>>,
+    /// the frames waiting now, and the most there were since the last per-second readings
+    now: AtomicU32,
+    most: AtomicU32,
+    /// frames let go from a full keeper, and frames not put in (the sampler taking one that very moment), since then
+    thinned: AtomicU64,
+    unhanded: AtomicU64,
+}
+
+impl Keeper {
+    const fn new() -> Keeper {
+        Keeper {
+            q: Mutex::new(VecDeque::new()),
+            now: AtomicU32::new(0),
+            most: AtomicU32::new(0),
+            thinned: AtomicU64::new(0),
+            unhanded: AtomicU64::new(0),
+        }
+    }
+
+    /// A frame in, with `keep` frames waiting at the most. Never waits: the keeper taken by the sampler that very
+    /// moment, the frame isn't put in (false). Full, waiting frames are let go first (`thin_at`), and freed only after the
+    /// keeper is let go of.
+    fn put(&self, it: Item, keep: usize) -> bool {
+        let mut gone: Vec<Item> = Vec::new();
+        let mut q = match self.q.try_lock() {
+            Ok(q) => q,
+            Err(TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                self.unhanded.fetch_add(1, Ordering::Relaxed);
+                return false;
+            }
+        };
+        #[cfg(test)]
+        if NEWEST_DROPPED.load(Ordering::Relaxed) && q.len() >= 2 {
+            // (the queue of 2 frames this keeper replaced, for the tests' comparison: the newest dropped when full)
+            self.thinned.fetch_add(1, Ordering::Relaxed);
+            drop(q);
+            return false;
+        }
+        while q.len() >= keep.max(1) {
+            let i = thin_at(q.len(), |i| q[i].t, it.t);
+            gone.extend(q.remove(i));
+            self.thinned.fetch_add(1, Ordering::Relaxed);
+        }
+        q.push_back(it);
+        let n = q.len() as u32;
+        self.now.store(n, Ordering::Relaxed);
+        self.most.fetch_max(n, Ordering::Relaxed);
+        drop(q);
+        drop(gone);
+        true
+    }
+
+    /// The oldest frame waiting (the sampler's thread: it may wait a moment for the keeper; the hook never does).
+    fn take(&self) -> Option<Item> {
+        let mut q = self.q.lock().unwrap_or_else(|e| e.into_inner());
+        let it = q.pop_front();
+        self.now.store(q.len() as u32, Ordering::Relaxed);
+        it
+    }
+
+    /// The most frames waiting since it was last asked (and from now on, as many as wait now); the frames let go and
+    /// not put in since then.
+    fn readings(&self) -> (u64, u64, u64) {
+        let most = self.most.swap(self.now.load(Ordering::Relaxed), Ordering::Relaxed) as u64;
+        (most, self.thinned.swap(0, Ordering::Relaxed), self.unhanded.swap(0, Ordering::Relaxed))
+    }
+}
+
+/// A full keeper, a frame published at `t` to come in: which of the `n` frames waiting (the times `at`) to let go. Never
+/// the first, the sampler's next (where a stretch it is held up starts); of the others, the one whose going leaves the
+/// shortest time between the frames either side of it, the new one counted — the first of them, if more than one.
+/// What waits stays spread over the time the sampler is held up, rather than the first frames of it kept and the rest
+/// of it lost.
+fn thin_at(n: usize, at: impl Fn(usize) -> u64, t: u64) -> usize {
+    let at = |i: usize| if i < n { at(i) } else { t };
+    (1..n).min_by_key(|&i| at(i + 1).saturating_sub(at(i - 1))).unwrap_or(0)
+}
+
+/// How many frames of `bytes` each may wait.
+fn keep_for(bytes: usize) -> usize {
+    (HELD / bytes.max(1)).clamp(KEEP.0, KEEP.1)
 }
 
 static ON: AtomicBool = AtomicBool::new(false);
-static TX: OnceLock<SyncSender<Item>> = OnceLock::new();
-/// the frames in the queue now, and the most there were since the last per-second readings
-static QUEUED: AtomicU32 = AtomicU32::new(0);
-static QUEUED_MAX: AtomicU32 = AtomicU32::new(0);
+static KEEPER: Keeper = Keeper::new();
+/// (the tests' comparison: the keeper as the 2 frames' queue it replaced, the newest dropped when full)
+#[cfg(test)]
+static NEWEST_DROPPED: AtomicBool = AtomicBool::new(false);
+/// the sampler's thread, woken when a frame comes in
+static SAMPLER: OnceLock<std::thread::Thread> = OnceLock::new();
 /// the region (packed) and when it was taken from the settings
 static REGION: AtomicU64 = AtomicU64::new(0);
 static REGION_AT: AtomicU64 = AtomicU64::new(0);
@@ -152,17 +253,14 @@ pub fn offer(f: &Arc<FrameData>) {
     if !ON.load(Ordering::Relaxed) {
         return;
     }
-    let Some(tx) = TX.get() else { return };
+    let Some(sampler) = SAMPLER.get() else { return };
     let t = linelog::unix_ms();
     let region = region_now(t);
-    // (counted before it's handed over: the sampler can take it, and count it out, before this thread would count it in)
-    let q = QUEUED.fetch_add(1, Ordering::Relaxed) + 1;
-    if tx.try_send(Item { f: f.clone(), t, region }).is_ok() {
-        QUEUED_MAX.fetch_max(q, Ordering::Relaxed);
-    } else {
-        QUEUED.fetch_sub(1, Ordering::Relaxed);
+    let of = GEN.load(Ordering::Acquire);
+    if KEEPER.put(Item { f: f.clone(), t, region, of }, keep_for(f.rgba.len())) {
+        sampler.unpark();
     }
-    // (full: the frame is dropped here; the sampler sees its number missing and says so)
+    // (a frame not put in, or let go from the keeper: the sampler sees its number missing and says so)
 }
 
 /// The region now: the settings' areas looked at again once a second, only when no one else holds them (the capture
@@ -223,14 +321,13 @@ pub fn configure(dir: Option<PathBuf>, cap_mb: u32) {
 }
 
 /// The sampler's thread (one for the program's life, started the first time it's turned on).
-fn thread() -> Option<&'static SyncSender<Item>> {
-    if let Some(tx) = TX.get() {
-        return Some(tx);
+fn thread() -> Option<&'static std::thread::Thread> {
+    if let Some(t) = SAMPLER.get() {
+        return Some(t);
     }
-    let (tx, rx) = mpsc::sync_channel::<Item>(QUEUE);
-    std::thread::Builder::new().name("dialogue-sampler".into()).spawn(move || run(rx)).ok()?;
-    let _ = TX.set(tx);
-    TX.get()
+    let h = std::thread::Builder::new().name("dialogue-sampler".into()).spawn(run).ok()?;
+    let _ = SAMPLER.set(h.thread().clone());
+    SAMPLER.get()
 }
 
 /// The lowest priority for this thread: the capture, the reading and the translator first.
@@ -252,14 +349,43 @@ fn lower_priority() {
     }
 }
 
-fn run(rx: Receiver<Item>) {
+/// The next frame waiting, waiting `wait` for one at the most (woken when one comes in).
+fn next(wait: Duration) -> Option<Item> {
+    if let Some(it) = KEEPER.take() {
+        return Some(it);
+    }
+    // (a frame put in between the two: the wake-up it brings is kept for this, which then returns at once)
+    std::thread::park_timeout(wait);
+    KEEPER.take()
+}
+
+fn run() {
     lower_priority();
+    // the session now (`GEN` when it started), and a frame taken that is a later one's
     let mut seen = 0u64;
     let mut session: Option<Session> = None;
+    let mut later: Option<Item> = None;
     loop {
-        let got = rx.recv_timeout(Duration::from_millis(250));
-        if got.is_ok() {
-            QUEUED.fetch_sub(1, Ordering::Relaxed);
+        match later.take().or_else(|| next(Duration::from_millis(250))) {
+            // a frame offered while the session now was on is its own, even after it was switched off or changed: it
+            // takes every one of them before it ends (what waited for it, up to the last frame offered, is in its index)
+            Some(it) if it.of == seen => {
+                if let Some(s) = session.as_mut() {
+                    // (how long after it was published the sampler took it up: how far behind it is)
+                    let lag = linelog::unix_ms().saturating_sub(it.t);
+                    s.frame_after(it.f, it.t, Region::unpack(it.region), lag);
+                }
+                continue;
+            }
+            // (a session switched again before the sampler got to it, never started: no one's)
+            Some(it) if it.of < seen => continue,
+            // a later session's: this one's are all taken (the keeper keeps the order frames came in)
+            Some(it) => later = Some(it),
+            None => {
+                if let Some(s) = session.as_mut() {
+                    s.idle(linelog::unix_ms());
+                }
+            }
         }
         let g = GEN.load(Ordering::Acquire);
         if g != seen {
@@ -268,6 +394,8 @@ fn run(rx: Receiver<Item>) {
                 s.end("off", linelog::unix_ms());
             }
             let want = WANT.lock().unwrap().1.clone();
+            // (the keeper's readings from before are not the new session's)
+            let _ = KEEPER.readings();
             session = want.and_then(|w| match Session::start(&w.dir, linelog::unix_ms(), free_bytes) {
                 Ok(s) => Some(s),
                 Err(e) => {
@@ -275,19 +403,9 @@ fn run(rx: Receiver<Item>) {
                     None
                 }
             });
-        }
-        match got {
-            Ok(it) => {
-                if let Some(s) = session.as_mut() {
-                    s.frame(it.f, it.t, Region::unpack(it.region));
-                }
+            if later.as_ref().is_some_and(|it| it.of != seen) {
+                later = None;
             }
-            Err(RecvTimeoutError::Timeout) => {
-                if let Some(s) = session.as_mut() {
-                    s.idle(linelog::unix_ms());
-                }
-            }
-            Err(RecvTimeoutError::Disconnected) => return,
         }
     }
 }
@@ -531,6 +649,16 @@ struct Counts {
     uncovered_ms: u64,
     ms_sum: f64,
     ms_max: f64,
+    /// how long after they were published frames were taken up (ms: the sum, the most)
+    lag_sum: u64,
+    lag_max: u64,
+    /// the longest a picture took to make into JPEG, and to write (ms)
+    encode_max: f64,
+    write_max: f64,
+    /// the most frames waiting; frames let go from a full keeper; frames not put in
+    queue_max: u64,
+    thinned: u64,
+    unhanded: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -625,7 +753,7 @@ impl Session {
             "ev": "start", "t": now, "app": vi_translator_core::VERSION, "format": 1,
             "region": "the enabled dialogue areas (grown up for stacked lines as the reading grows them) and the game's own subtitles grown up, with 1 % around",
             "gray": true, "quality": QUALITY, "max_h": MAX_H, "block": BLOCK, "same_level": SAME_LEVEL, "min_gap_ms": MIN_GAP_MS,
-            "uncovered_ms": UNCOVERED_MS, "gap_ms": GAP_MS, "queue": QUEUE,
+            "uncovered_ms": UNCOVERED_MS, "gap_ms": GAP_MS, "keep": [KEEP.0, KEEP.1], "held_mb": HELD >> 20,
             "cap_mb": s.cap_bytes() >> 20, "used_mb_before": used_before / (1 << 20), "free_mb": free_now.map(|b| b / (1 << 20)), "floor_mb": FREE_FLOOR / (1 << 20),
             "cpus": cpus, "pid": std::process::id(),
         }));
@@ -682,13 +810,21 @@ impl Session {
 
     /// A frame (published at `t`, Unix ms), with the region then (None: none).
     pub fn frame(&mut self, f: Arc<FrameData>, t: u64, region: Option<Region>) {
+        self.frame_after(f, t, region, 0);
+    }
+
+    /// The same, taken up `lag` ms after it was published (the sampler's thread).
+    fn frame_after(&mut self, f: Arc<FrameData>, t: u64, region: Option<Region>, lag: u64) {
         let t0 = Instant::now();
         let (seq, w, h) = (f.seq, f.w, f.h);
         if t.saturating_sub(self.second_at) >= 1000 {
             self.per_second(t);
         }
-        self.total.frames += 1;
-        self.second.frames += 1;
+        for c in [&mut self.total, &mut self.second] {
+            c.frames += 1;
+            c.lag_sum += lag;
+            c.lag_max = c.lag_max.max(lag);
+        }
         // what was lost before it
         match self.last {
             Some(l) => {
@@ -698,7 +834,7 @@ impl Session {
                     self.total.dropped += n;
                     self.second.dropped += n;
                     self.since.dropped += n;
-                    self.line(json!({ "ev": "dropped", "t": t, "from_seq": l.seq + 1, "to_seq": seq - 1, "n": n, "t0": l.t, "t1": t, "cause": "busy" }));
+                    self.line(json!({ "ev": "dropped", "t": t, "from_seq": l.seq + 1, "to_seq": seq - 1, "n": n, "t0": l.t, "t1": t, "cause": "busy", "lag_ms": lag }));
                 } else if seq <= l.seq {
                     self.line(json!({ "ev": "renumbered", "t": t, "seq": seq, "was": l.seq }));
                 } else {
@@ -766,13 +902,21 @@ impl Session {
         drop(f);
         let minute = t.saturating_sub(self.started) / 60_000;
         let file = format!("m{minute:03}/d_{t}_{seq}.jpg");
-        let saved = encode(&g).and_then(|jpeg| {
+        let te = Instant::now();
+        let jpeg = encode(&g);
+        let tw = Instant::now();
+        let saved = jpeg.and_then(|jpeg| {
             if self.minutes.insert(minute) {
                 std::fs::create_dir_all(self.dir.join(format!("m{minute:03}")))?;
             }
             std::fs::write(self.dir.join(&file), &jpeg)?;
             Ok(jpeg.len() as u64)
         });
+        let (enc, wr) = ((tw - te).as_secs_f64() * 1000.0, tw.elapsed().as_secs_f64() * 1000.0);
+        for c in [&mut self.total, &mut self.second] {
+            c.encode_max = c.encode_max.max(enc);
+            c.write_max = c.write_max.max(wr);
+        }
         match saved {
             Ok(b) => {
                 self.errors = 0;
@@ -860,14 +1004,27 @@ impl Session {
         c
     }
 
+    /// The keeper's readings since they were last taken (the frames waiting at the most, let go, not put in), counted.
+    fn keeper_readings(&mut self) {
+        let (most, thinned, unhanded) = KEEPER.readings();
+        for c in [&mut self.total, &mut self.second] {
+            c.queue_max = c.queue_max.max(most);
+            c.thinned += thinned;
+            c.unhanded += unhanded;
+        }
+    }
+
     fn per_second(&mut self, t: u64) {
+        self.keeper_readings();
         let s = std::mem::take(&mut self.second);
         let n = s.frames.max(1) as f64;
-        let q = QUEUED_MAX.swap(QUEUED.load(Ordering::Relaxed), Ordering::Relaxed);
+        let r2 = |v: f64| (v * 100.0).round() / 100.0;
         self.line(json!({
             "ev": "stats", "t": t, "ms": t.saturating_sub(self.second_at), "frames": s.frames, "saved": s.saved, "same": s.same, "wait": s.waited,
-            "dropped": s.dropped, "not_kept": s.not_kept, "bytes": s.bytes, "proc_ms_avg": ((s.ms_sum / n) * 100.0).round() / 100.0,
-            "proc_ms_max": (s.ms_max * 100.0).round() / 100.0, "queue_max": q, "session_mb": ((self.total.bytes as f64) / 1048576.0 * 10.0).round() / 10.0,
+            "dropped": s.dropped, "not_kept": s.not_kept, "bytes": s.bytes, "proc_ms_avg": r2(s.ms_sum / n),
+            "proc_ms_max": r2(s.ms_max), "queue_max": s.queue_max, "thinned": s.thinned, "unhanded": s.unhanded,
+            "lag_ms_avg": r2(s.lag_sum as f64 / n), "lag_ms_max": s.lag_max, "encode_ms_max": r2(s.encode_max), "write_ms_max": r2(s.write_max),
+            "session_mb": ((self.total.bytes as f64) / 1048576.0 * 10.0).round() / 10.0,
         }));
         self.second_at = t;
         let _ = self.index.flush();
@@ -901,12 +1058,16 @@ impl Session {
                 self.line(json!({ "ev": "uncovered", "t": t, "t0": k, "t1": l, "ms": l - k, "causes": causes, "dropped": self.since.dropped, "max_interval_ms": self.since.max_interval, "at_end": true }));
             }
         }
+        self.keeper_readings();
         let c = &self.total;
+        let r2 = |v: f64| (v * 100.0).round() / 100.0;
+        let n = c.frames.max(1) as f64;
         let v = json!({
             "ev": "end", "t": t, "why": why, "frames": c.frames, "saved": c.saved, "same": c.same, "wait": c.waited, "dropped": c.dropped,
             "not_kept": c.not_kept, "bytes": c.bytes, "uncovered": c.uncovered, "uncovered_ms": c.uncovered_ms,
             "covered_from": self.first_kept, "covered_to": self.kept_t, "last_frame": last,
-            "proc_ms_avg": ((c.ms_sum / c.frames.max(1) as f64) * 100.0).round() / 100.0, "proc_ms_max": (c.ms_max * 100.0).round() / 100.0,
+            "proc_ms_avg": r2(c.ms_sum / n), "proc_ms_max": r2(c.ms_max), "queue_max": c.queue_max, "thinned": c.thinned, "unhanded": c.unhanded,
+            "lag_ms_avg": r2(c.lag_sum as f64 / n), "lag_ms_max": c.lag_max, "encode_ms_max": r2(c.encode_max), "write_ms_max": r2(c.write_max),
         });
         self.line(v);
         let _ = self.index.flush();
@@ -1296,15 +1457,32 @@ mod tests {
     /// (≈ 100 ms, 67–133) from another thread through `offer` — with the machine's cores kept busy by other threads at
     /// normal priority: none, all but one, all of them. Every line up 300 ms must be in a saved picture or inside a
     /// stretch the index says it couldn't see (with its cause); with a core to spare, every one in a saved picture.
-    /// What `offer` costs the capture's thread, and the sampler's own time, measured. (Run by hand and in CI's measuring
-    /// step: `cargo test --release fork_sampler_in_real_time -- --ignored --nocapture`.)
+    /// What `offer` costs the capture's thread, and the sampler's own time, measured. With `VIT_SAMPLER_BASELINE` set,
+    /// the loads are run again with the 2 frames' queue the keeper replaced (the newest dropped when full), to compare —
+    /// nothing asked of those; with `VIT_SAMPLER_LOADS`, some of the loads only. (Run by hand and in CI's measuring step: `cargo test --release fork_sampler_in_real_time
+    /// -- --ignored --nocapture`.)
     #[test]
     #[ignore]
     fn fork_sampler_in_real_time_under_cpu_pressure() {
         let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
+        let compare = std::env::var_os("VIT_SAMPLER_BASELINE").is_some();
         let mut report = Vec::new();
+        let mut runs = Vec::new();
+        // (`VIT_SAMPLER_LOADS`: some of the loads only, by name, `,` between them)
+        let only = std::env::var("VIT_SAMPLER_LOADS").ok();
         for (name, busy) in [("none", 0), ("all_but_one", cores.saturating_sub(1)), ("all", cores)] {
-            let root = temp(&format!("rt-{name}"));
+            if only.as_ref().is_some_and(|o| !o.split(',').any(|n| n.trim() == name)) {
+                continue;
+            }
+            runs.push((name, busy, false));
+            if compare && busy > 0 {
+                runs.push((name, busy, true));
+            }
+        }
+        for (name, busy, baseline) in runs {
+            NEWEST_DROPPED.store(baseline, Ordering::Relaxed);
+            let name = if baseline { format!("{name} (newest dropped)") } else { name.to_string() };
+            let root = temp(&format!("rt-{busy}-{baseline}"));
             let p = play(23 + busy as u64, 60, 100, 33);
             let scene = Scene { w: 1920, h: 1080 };
             // (the ground's frames made beforehand, a few of them in turn: making them must not be what's measured)
@@ -1370,9 +1548,17 @@ mod tests {
             for s in spinners {
                 let _ = s.join();
             }
-            // the session's index: which lines are in a saved picture, which inside a stretch said to be uncovered
+            // the session's index once it has ended — every frame offered to it taken first — which lines are in a saved
+            // picture, which inside a stretch said to be uncovered
             let dir = std::fs::read_dir(&root).unwrap().flatten().map(|e| e.path()).find(|p| p.is_dir()).unwrap();
-            let idx = read_index(&dir);
+            let waited = Instant::now();
+            let mut idx = read_index(&dir);
+            while !idx.iter().any(|v| v["ev"] == "end") && waited.elapsed() < Duration::from_secs(30) {
+                std::thread::sleep(Duration::from_millis(100));
+                idx = read_index(&dir);
+            }
+            assert!(idx.iter().any(|v| v["ev"] == "end"), "{name}: the session didn't end within 30 s of being switched off");
+            let ended_ms = waited.elapsed().as_millis() as u64 + 700;
             let mut found = std::collections::BTreeSet::new();
             for v in idx.iter().filter(|v| v["k"] == "saved") {
                 if let Some(&l) = shown_in.get(&v["seq"].as_u64().unwrap()) {
@@ -1406,18 +1592,32 @@ mod tests {
                 "load": name, "busy_threads": busy, "cores": cores, "lines": lines.len(), "in_a_picture": found.len(), "missed_said": missed_said,
                 "missed_unsaid": missed_unsaid.len(), "dropped": end["dropped"], "uncovered": end["uncovered"], "uncovered_ms": end["uncovered_ms"],
                 "proc_ms_avg": end["proc_ms_avg"], "proc_ms_max": end["proc_ms_max"], "saved": end["saved"], "frames": end["frames"],
+                "thinned": end["thinned"], "unhanded": end["unhanded"], "lag_ms_avg": end["lag_ms_avg"], "lag_ms_max": end["lag_ms_max"],
+                "encode_ms_max": end["encode_ms_max"], "write_ms_max": end["write_ms_max"],
                 "offer_ns_p50": pct(0.5), "offer_ns_p99": pct(0.99), "offer_ns_max": offer_ns.last(),
                 "offer_cpu_ns_p50": cpu(0.5), "offer_cpu_ns_p99": cpu(0.99), "offer_cpu_ns_max": cpu(1.0),
-                "queue_max": idx.iter().filter(|v| v["ev"] == "stats").filter_map(|v| v["queue_max"].as_u64()).max(),
+                "queue_max": end["queue_max"], "keep": if baseline { 2 } else { keep_for(scene.w as usize * scene.h as usize * 4) },
+                "policy": if baseline { "newest_dropped" } else { "keeper" }, "ended_ms_after_off": ended_ms,
+                "last_frame_ms": end["last_frame"].as_u64().map(|l| l.saturating_sub(t0)), "last_offered_ms": p.frames.last(),
             });
             println!("{line}");
+            // (what happened around any stretch not covered, to tell why: the sampler behind — frames taken up late, `lag_ms`
+            // — or slow to save — `encode_ms_max`, `write_ms_max` — and the seconds it happened in; at most 40 lines)
+            let late = |v: &Value| v["lag_ms_max"].as_u64().is_some_and(|l| l > UNCOVERED_MS) || v["thinned"].as_u64().is_some_and(|n| n > 0) || v["unhanded"].as_u64().is_some_and(|n| n > 0);
+            for v in idx.iter().filter(|v| v["ev"] == "uncovered" || v["ev"] == "dropped" || (v["ev"] == "stats" && late(v))).take(40) {
+                println!("  {name}: {v}");
+            }
             report.push(line);
+            let _ = std::fs::remove_dir_all(&root);
+            if baseline {
+                continue;
+            }
             assert!(missed_unsaid.is_empty(), "{name}: lines missed with nothing said: {missed_unsaid:?}");
             if busy < cores {
                 assert_eq!(found.len(), lines.len(), "{name}: a core to spare, every line in a saved picture");
             }
-            let _ = std::fs::remove_dir_all(&root);
         }
+        NEWEST_DROPPED.store(false, Ordering::Relaxed);
         if let Ok(out) = std::env::var("VIT_SAMPLER_REPORT") {
             let _ = std::fs::write(out, serde_json::to_string_pretty(&report).unwrap());
         }
@@ -1535,6 +1735,85 @@ mod tests {
             })
         );
         eprintln!("{} frames → {}", found.len(), dir.display());
+    }
+
+    /// The sampler held up (as on CI's Windows machine, all_but_one: 1.2 s, its cores taken by threads of a higher
+    /// priority, 10 frames dropped and a line lost with the 2 frames that waited then): the frames that wait now are
+    /// spread over that time, within the keeper's limit, every frame let go counted, and the one waiting when it was held
+    /// up kept. The longest stretch between two frames the sampler then gets, against the newest dropped (2 waiting):
+    /// held up 0.6 s, none longer than the frames' own (113 ms; 544); 1.2 s, 226 ms (1155) — under 300, every line up
+    /// 300 ms seen; 1.8 s, 385 (1766); 4 s, 883 (3984) — those said uncovered, "busy".
+    #[test]
+    fn fork_a_held_up_sampler_gets_frames_spread_over_the_time_it_was_held_up() {
+        let f = Arc::new(FrameData { w: 1920, h: 1080, rgba: vec![0; 1920 * 1080 * 4], seq: 0 });
+        let keep = keep_for(f.rgba.len());
+        assert_eq!(keep, 8);
+        // frames 67–133 ms apart, as the capture's (12 a second asked, 10 got)
+        let ts: Vec<u64> = (0..60u64).map(|i| i * 100 + (i * 7919 % 67)).collect();
+        let own = ts.windows(2).map(|w| w[1] - w[0]).max().unwrap();
+        for (stall, most) in [((1000, 1600), own), ((1000, 2200), 250), ((1000, 2800), 400), ((300, 4300), 900)] {
+            let k = Keeper::new();
+            let mut got = Vec::new();
+            for &t in &ts {
+                // (the sampler free: it takes all that waits before the next frame comes)
+                if !(stall.0..stall.1).contains(&t) {
+                    while let Some(it) = k.take() {
+                        got.push(it.t);
+                    }
+                }
+                assert!(k.put(Item { f: f.clone(), t, region: 0, of: 0 }, keep));
+                assert!(k.now.load(Ordering::Relaxed) as usize <= keep);
+            }
+            while let Some(it) = k.take() {
+                got.push(it.t);
+            }
+            let (q, thinned, unhanded) = k.readings();
+            assert!(q as usize <= keep && thinned as usize == ts.len() - got.len() && unhanded == 0, "{q} {thinned} {unhanded}");
+            assert!(got.windows(2).all(|w| w[0] < w[1]), "in order");
+            // (the frame waiting when the sampler was held up is kept: where the stretch starts)
+            let first = *ts.iter().rev().find(|&&t| t < stall.0).unwrap();
+            assert!(got.contains(&first));
+            let gap = got.windows(2).map(|w| w[1] - w[0]).max().unwrap();
+            eprintln!("held up {stall:?}: the longest stretch between frames taken {gap} ms");
+            assert!(gap <= most, "held up {stall:?}: a stretch of {gap} ms between frames taken");
+            // (the newest dropped instead, as the 2 frames' queue did: the stall's time all but lost)
+            let mut q = Vec::new();
+            let mut got_old = Vec::new();
+            for &t in &ts {
+                if !(stall.0..stall.1).contains(&t) {
+                    got_old.append(&mut q);
+                }
+                if q.len() < 2 {
+                    q.push(t);
+                }
+            }
+            got_old.append(&mut q);
+            let old = got_old.windows(2).map(|w| w[1] - w[0]).max().unwrap();
+            eprintln!("  the newest dropped instead: {old} ms");
+            assert!(gap * 4 < old, "{gap} against {old}");
+        }
+        // the limit whatever the frame's size: 64 MB at the most, 2 at the least
+        for (w, h, n) in [(1920, 1080, 8), (1790, 1024, 8), (2564, 1580, 4), (3840, 2160, 2), (640, 360, 8)] {
+            let b = w * h * 4;
+            assert_eq!(keep_for(b), n, "{w}×{h}");
+            assert!(n == KEEP.0 || n * b <= HELD);
+        }
+    }
+
+    /// The hook never waits for the keeper: taken by the sampler that very moment, the frame isn't put in, and that is
+    /// counted (the sampler then sees its number missing, as any frame let go).
+    #[test]
+    fn fork_the_hook_never_waits_for_the_keeper() {
+        let k = Keeper::new();
+        let f = Arc::new(FrameData { w: 64, h: 36, rgba: vec![0; 64 * 36 * 4], seq: 1 });
+        let held = k.q.lock().unwrap();
+        assert!(!k.put(Item { f: f.clone(), t: 1, region: 0, of: 0 }, 8));
+        drop(held);
+        assert!(k.put(Item { f: f.clone(), t: 2, region: 0, of: 0 }, 8));
+        assert_eq!(k.readings(), (1, 0, 1));
+        assert_eq!(k.take().map(|it| it.t), Some(2));
+        // (and what waits is freed when taken or let go: nothing kept beyond)
+        assert_eq!(Arc::strong_count(&f), 1);
     }
 
     #[test]
