@@ -278,6 +278,43 @@ mod tests {
     }
 
     #[test]
+    fn fork_a_missions_title_the_script_took_for_a_place_is_translated() {
+        // the map's box of "WORK FOR KENTON" (the player's frames): its title kept in English by the script, as a
+        // place's name, "WORK" not among its verbs. With the layer: the app's to translate (no Arabic, not fixed). A
+        // place's name, a name with "&" after its first word, a longer word, a title already translated: as they were
+        let test = r#";pages.add({ id: "t_title", present(f) {
+            const card = (en, ar, fixed) => __fork_task_title({ title_en: en, title_ar: ar, title_fixed: fixed, text_en: "x" });
+            const pick = (c) => [c.title_ar, !!c.title_fixed];
+            return {
+                kenton: pick(card("WORK FOR KENTON", "WORK FOR KENTON", true)),
+                lower: pick(card("Work for Kenton", "Work for Kenton", true)),
+                leroys: pick(card("LEROY'S", "LEROY'S", true)),
+                medusa: pick(card("LA MEDUSA", "LA MEDUSA", true)),
+                workshop: pick(card("WORKSHOP", "WORKSHOP", true)),
+                and: pick(card("WORK & PLAY", "WORK & PLAY", true)),
+                done: pick(card("WORK FOR KENTON", "اعمل لدى كنتون", false)),
+                none: __fork_task_title(null),
+                script: typeof isPlaceName === "function" && isPlaceName("WORK FOR KENTON") && !isPlaceName("PICK UP ANOTHER GUN"),
+                wrapped: typeof infoCard === "function" && String(infoCard).includes("taskTitle"),
+            };
+        } });"#;
+        let p = Pages::load(&format!("{}\n{test}", with_layer(SCRIPT))).expect("loads");
+        let f = FrameData { w: 64, h: 36, rgba: vec![0; 64 * 36 * 4], seq: 1 };
+        let k = present(&p, "t_title", &f).expect("probed");
+        // (the script's own rule, as it is: why the title stayed English)
+        assert_eq!(k["script"], true, "{k}");
+        assert_eq!(k["kenton"], serde_json::json!(["", false]), "{k}");
+        assert_eq!(k["lower"], serde_json::json!(["", false]), "{k}");
+        assert_eq!(k["leroys"], serde_json::json!(["LEROY'S", true]), "{k}");
+        assert_eq!(k["medusa"], serde_json::json!(["LA MEDUSA", true]), "{k}");
+        assert_eq!(k["workshop"], serde_json::json!(["WORKSHOP", true]), "{k}");
+        assert_eq!(k["and"], serde_json::json!(["WORK & PLAY", true]), "{k}");
+        assert_eq!(k["done"], serde_json::json!(["اعمل لدى كنتون", false]), "{k}");
+        assert!(k["none"].is_null(), "{k}");
+        assert_eq!(k["wrapped"], true, "{k}");
+    }
+
+    #[test]
     fn fork_the_maps_buttons_get_xboxs_own_icons_by_name() {
         let test = r#";pages.add({ id: "t_map", present(f) {
             const out = __fork_map_icons([

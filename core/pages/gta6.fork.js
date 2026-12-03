@@ -9,7 +9,9 @@
 // - the buttons are Xbox's, never PlayStation's: their pictures cut from the screen as the game draws them (the map's
 //   own column: Xbox's icons carried here, cut clean from the console's pictures), a button written out by its Xbox
 //   name (Ⓐ Ⓑ Ⓧ Ⓨ, LB RB LT RT, LS RS, View, Menu);
-// - a selected tab read as another word is named by the tabs either side, or the map by its buttons.
+// - a selected tab read as another word is named by the tabs either side, or the map by its buttons;
+// - a mission's title on the map's box the script takes for a place's name (its first word a verb the script's list
+//   hasn't: "WORK FOR KENTON") is translated, as the script's other missions' are.
 // Whatever of the script it doesn't find (a later version with other names) it leaves as the script has it.
 (function () {
   "use strict";
@@ -209,6 +211,27 @@
     const dev = mapPieces;
     mapPieces = function () {
       return mapIcons(dev.apply(this, arguments));
+    };
+  }
+
+  // ---- a task's title the script takes for a place's name: the map's box keeps a place's or vehicle's name in English
+  // and has a mission's translated, telling them by the title's first word — a verb (the script's TASK_VERBS). "WORK
+  // FOR KENTON" (the player's frames: the map's card of the mission) starts with one the script hasn't, and stayed in
+  // English. Its title the app's to translate, as the script's other tasks' are; a name ("LEROY'S", "LA MEDUSA"), a
+  // name with "&" after its first word, and a title the script translates already: as the script has them
+  const MORE_TASK_VERBS = /^(work)\b(?!\s*[&\-–])/i;
+  const taskTitle = (out) => {
+    if (out && out.title_fixed && MORE_TASK_VERBS.test(String(out.title_en || "").trim())) {
+      out.title_fixed = false;
+      out.title_ar = "";
+    }
+    return out;
+  };
+  globalThis.__fork_task_title = taskTitle; // (for this copy's tests)
+  if (fixes && typeof infoCard === "function") {
+    const dev = infoCard;
+    infoCard = function () {
+      return taskTitle(dev.apply(this, arguments));
     };
   }
 
