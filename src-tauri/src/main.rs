@@ -38,6 +38,7 @@ mod fork_cmds;
 mod replay;
 // fork: the evidence recorder for the field tests (see FORK.md)
 mod fork_evidence;
+mod fork_isolated; // fork: the experimental build on a data folder of its own (fork_isolated.rs)
 // PS5 remote play in the app (chiaki-ng)
 mod ps5;
 mod stream;
@@ -85,6 +86,7 @@ fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()>
 /// names ("GTA 6 Translator", "Arabic Subs") to the new folders, once. The newest old folder that
 /// exists wins; nothing is moved if the new folder exists.
 fn move_old_folders() {
+    if !fork_isolated::may_move_old_folders() { return; } // fork: the experimental build moves no everyday folder (fork_isolated.rs)
     let appdata = app_data_root();
     let mut pairs = Vec::new();
     for (id, folder) in OLD_NAMES {
@@ -108,6 +110,7 @@ fn move_old_folders() {
 /// Where apps keep their settings: %APPDATA% on Windows, ~/Library/Application Support on macOS,
 /// ~/.local/share on Linux.
 fn app_data_root() -> PathBuf {
+    if let Some(r) = fork_isolated::app_data_root() { return r; } // fork: an isolated data folder (fork_isolated.rs)
     #[cfg(windows)]
     return PathBuf::from(std::env::var("APPDATA").unwrap_or_else(|_| ".".into()));
     #[cfg(not(windows))]
@@ -128,6 +131,7 @@ fn frames_dir() -> PathBuf {
 
 /// The user's Pictures folder (follows OneDrive / moved folders).
 fn pictures_dir() -> Option<PathBuf> {
+    if let Some(r) = fork_isolated::pictures() { return Some(r); } // fork: an isolated data folder (fork_isolated.rs)
     #[cfg(windows)]
     return known_folder(&windows::Win32::UI::Shell::FOLDERID_Pictures);
     #[cfg(not(windows))]
@@ -136,6 +140,7 @@ fn pictures_dir() -> Option<PathBuf> {
 
 /// The user's Documents folder.
 fn documents_dir() -> Option<PathBuf> {
+    if let Some(r) = fork_isolated::documents() { return Some(r); } // fork: an isolated data folder (fork_isolated.rs)
     #[cfg(windows)]
     return known_folder(&windows::Win32::UI::Shell::FOLDERID_Documents);
     #[cfg(not(windows))]
@@ -305,7 +310,8 @@ async fn install_update(app: AppHandle, webview: tauri::Webview, state: tauri::S
     main_only(&webview)?;
     // fork: updates of the original app are only announced (installing one would replace this build and
     // its Xbox support), unless the fork's switch says otherwise (fork-settings.json)
-    if !fork_cmds::installs_upstream_updates() {
+    // fork: and never on an isolated data folder: the original's program in its place would know nothing of it (fork_isolated.rs)
+    if !fork_cmds::installs_upstream_updates() || !fork_isolated::installs_updates() {
         return Err(fork_cmds::NOTIFY_ONLY.into());
     }
     let u = state.update.lock().unwrap().clone().ok_or("no update available")?;
@@ -1662,11 +1668,16 @@ fn test_image(path: &str, area_id: &str) -> anyhow::Result<()> {
 // ------------------------------------------------------------------------------------- main
 
 fn main() {
+    fork_isolated::begin(); // fork: with --fork-data, every place the app writes under that folder, from here on (fork_isolated.rs)
     // fork: one TLS crypto provider for the whole process, before anything uses TLS (see FORK.md: the app's
     // own Xbox player panicked without it as its WebRTC connection started)
     fork_cmds::install_tls_provider();
     move_old_folders();
     let args: Vec<String> = std::env::args().collect();
+    // fork: `--fork-isolation-selftest`: each place the app writes, all under the isolated folder (fork_isolated.rs)
+    if let Some(code) = fork_isolated::selftest(&[("settings", data_dir()), ("memory", db_dir()), ("frames", frames_dir()), ("temp", std::env::temp_dir())]) {
+        std::process::exit(code);
+    }
     // fork: the measurement tools (--replay-video, --evaluate, --gold-draft; see FORK.md)
     if let Some(code) = replay::cli(&args) {
         std::process::exit(code);
@@ -2015,6 +2026,7 @@ fn main() {
         return;
     }
 
+    fork_isolated::gui_may_start(); // fork: the experimental build only on its own data folder, no other copy running (fork_isolated.rs)
     let mut loaded = Config::load(&config_path());
     loaded.debug_save_frames = false; // recording always starts off
     let mut save_now = std::mem::take(&mut loaded.defaults_moved); // (a setting moved to a new default)
@@ -2044,7 +2056,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![app_version, dev_build, dev_report, has_offline, memory_line, memory_probe, get_phone, get_buttons, update_status, install_update, lan_info, open_lan_page, find_tvs, connect_tv, list_tvs, set_tv_on, remove_tv, list_langs, list_sources, window_still, find_picture, vcam_status, sound_inputs, sound_status, set_snap_hotkey, back_to_game, get_config, save_config, page_options, settings_schema, list_windows, list_screens, list_fonts, get_screen, frame_saver_status, open_frames_folder, save_preview, open_previews_folder, take_snapshot, save_snapshot_render, open_snapshots_folder, perf_status, memory_status, memory_clear, open_xbox, ps5_status, ps5_sign_in, ps5_browser_sign_in, ps5_login_url, ps5_sign_in_address, ps5_set_account, ps5_wake, ps5_set_sound, ps5_sign_out, ps5_find, ps5_link, ps5_forget, ps5_login_pin, xbox_status, xbox_sign_in, xbox_cancel_sign_in, xbox_open_link, xbox_sign_out, xbox_consoles, xbox_choose, xbox_forget_console, xbox_set_sound, xbox_set_controllers, video_state, video_control, list_recordings, pick_video, fork_cmds::fork_settings_get, fork_cmds::fork_settings_set, fork_cmds::fork_open_log_folder, fork_cmds::fork_open_update_page, fork_evidence::fork_evidence_mark, fork_evidence::fork_open_evidence_folder])
         .setup(move |app| {
             if let Some(w) = app.get_webview_window("main") {
-                let _ = w.set_title(&format!("VI Translator {}", shown_version()));
+                let _ = w.set_title(&fork_isolated::title(&format!("VI Translator {}", shown_version()))); // fork: says it's the experimental copy (fork_isolated.rs)
             }
             {
                 // the snapshot's keyboard shortcut, if one is set
@@ -2140,7 +2152,7 @@ fn main() {
                 }
             }
         })
-        .run(tauri::generate_context!())
+        .run(fork_isolated::context(tauri::generate_context!())) // fork: Tauri's own folders under the isolated one (fork_isolated.rs)
         .expect("error while running VI Translator");
 
 }

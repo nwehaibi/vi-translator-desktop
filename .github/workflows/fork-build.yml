@@ -8,7 +8,8 @@
 #   with GitHub's API or CLI (gh workflow run fork-build.yml --ref <branch>).
 # Two build artifacts:
 # - vi-translator-xbox-windows-x64: the executable, unsigned (for your own use: no release, no update
-#   signature; this copy's updates are installed by hand) and its SHA-256;
+#   signature; this copy's updates are installed by hand) and its SHA-256; and VI-Translator-Test.cmd, the
+#   launcher it opens its window with, on a data folder of its own (isolated-test.ps1 with it);
 # - vi-translator-xbox-measurement-tools: the memory-equivalence tool built from the original's core and
 #   from this copy's, and memory-check.cmd to compare them on your own translation memory (it stays on
 #   your PC); and the measurement log's analyzer (fork_advise.exe: advice on the five timing settings).
@@ -108,6 +109,16 @@ jobs:
           sha="$(git rev-parse --short HEAD)"
           cp "target/$TARGET/release/vi-translator.exe" "out/app/vi-translator-xbox-windows-x64-$sha.exe"
           (cd out/app && sha256sum ./*.exe > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          # (the launcher it opens its window with: on a data folder of its own, the everyday data checked before
+          # and after — FORK.md, "تشغيل النسخة التجريبية بمجلد بيانات معزول")
+          cp .fork/isolated/VI-Translator-Test.cmd .fork/isolated/isolated-test.ps1 out/app/
+
+      # (that launcher and the program on everyday data made up here: the copy, the self-test, the app's window, the
+      # refusals, and the everyday data and this machine's app folders as they were. Windows PowerShell, as on the
+      # owner's PC. A build that fails it isn't uploaded)
+      - name: The isolated trial
+        shell: powershell
+        run: .fork/tests/isolated-trial.ps1
 
       # (the tool builds from the same file in both: it uses only what the original's core has. The original's
       # core: vi-translator-client-core at the commit this copy's core/ is (.fork/base-core))

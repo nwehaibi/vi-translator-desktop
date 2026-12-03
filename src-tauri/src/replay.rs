@@ -46,6 +46,10 @@ use crate::ocr_engine::PlatformOcr;
 
 /// The fork's measurement commands: Some(exit code) when one was given.
 pub fn cli(args: &[String]) -> Option<i32> {
+    // `--fork-new-translations` / `--fork-merge-translations`: the lines translated during an isolated trial, for review, and into a memory only when asked (fork_isolated.rs)
+    if let Some(code) = crate::fork_isolated::cli(args) {
+        return Some(code);
+    }
     // `--fork-xbox-layer`, with the original's own tools (`--read-pages <folder> [--paddle] [--full]`): the game's pages
     // read as the app reads them on an Xbox — this copy's layer on, an Xbox the source — to compare a script with it and
     // without it on the same saved frames (then on to the original's tool)
