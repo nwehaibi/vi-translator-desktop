@@ -160,3 +160,5 @@ for ($i = 0; $i -lt $machine.Count; $i++) {
     Check ($machineAfter[$i] -eq $machineBefore[$i]) "this machine's $($machine[$i]) as it was"
 }
 Write-Host "the isolated trial: all checks passed"
+# (the step's result is this script's: not the exit code the last program it ran left behind — a copy refused, on purpose)
+exit 0
