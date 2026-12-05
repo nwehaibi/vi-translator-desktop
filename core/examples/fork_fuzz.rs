@@ -263,7 +263,11 @@ fn main() {
                 check("phone_fix::is_phone", &mut || {
                     for _ in 0..3 {
                         let buttons: Vec<_> = (0..below(4)).map(|_| (a_box(w, h), TEXTS[below(TEXTS.len() as u32) as usize].to_string())).collect();
-                        let _ = phone_fix::is_phone(below(2) == 0, &buttons, a_box(w, h));
+                        // (the original's own search's box, or a box anywhere: with its buttons a phone's or not)
+                        let scr = if below(2) == 0 { phone::find_phone(&f.rgba, w, h).unwrap_or_else(|| a_box(w, h)) } else { a_box(w, h) };
+                        if phone_fix::is_phone(below(2) == 0, &buttons, scr, f) {
+                            hit("phone_fix::is_phone: a phone");
+                        }
                     }
                 });
                 check("phone_fix::bubble_alone", &mut || {

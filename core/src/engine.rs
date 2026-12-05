@@ -3098,7 +3098,7 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
         // (a phone's buttons, or "BACK" alone: a short chat has no "SCROLL")
         let fork_is = crate::phone::phone_buttons(&read) || read.iter().any(|(_, t)| t == "BACK"); // fork: (kept for the measurement log, below)
         crate::fork::evidence::phone_buttons(&read, fork_is); // fork: measurement log (the buttons read, and whether they make a phone)
-        crate::fork::phone_fix::is_phone(fork_is, &read, scr) // fork: on Xbox, "BACK" alone makes a phone only of a light shaped like a phone's screen (fork/phone_fix.rs)
+        crate::fork::phone_fix::is_phone(fork_is, &read, scr, f) // fork: on Xbox, "BACK" alone makes a phone only of a light shaped like a phone's screen, and a screen 2.0.3's surest search finds one with its buttons unread (fork/phone_fix.rs)
     } else {
         guard.as_ref().is_some_and(|s| s.buttons.1)
     };

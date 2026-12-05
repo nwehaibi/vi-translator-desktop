@@ -11,6 +11,10 @@
 //!   of the case's 23 frames: a phone for 2.0.3, its whole-screen PaddleOCR read on the reading's thread, the message
 //!   bubble's search off and the subtitles' stack held short while it was "up". With "BACK" alone, the light must be
 //!   shaped like a phone's screen: at most `TALLEST` times as tall as wide.
+//! - **A screen 2.0.3's surest search finds is a phone, its buttons read or not.** 2.0.3 wants the phone's buttons read
+//!   for every light it finds, by the system's reader; where it didn't make them out, no phone — 1.6.5 took such a
+//!   screen for one without them. Shaped like a phone's screen, with its detail, and found by `find_screen` itself: a
+//!   phone (`sure_screen`).
 //! - **A message's notice as narrow as its words.** The game's notice of a message sent at the picture's bottom right
 //!   (the sender's picture and name, "✓✓", the message — "Jason ✓✓ / Package dropped" — and under it a box with the
 //!   one it went to, "→ Brian") is as wide as its words: 0.113 to 0.119 of the picture for a short one, where 2.0.3's
@@ -50,11 +54,18 @@ pub fn screen_shaped(screen: (u32, u32, u32, u32)) -> bool {
 }
 
 /// 2.0.3's decision that the light found is a phone (`original`: its buttons a phone's, or "BACK" among them), as it is
-/// unless the fixes are on and "BACK" alone made it one of a light not shaped like a phone's screen. Logged when it
-/// turns one down (`phone_refused`, with the measurement log on).
-pub fn is_phone(original: bool, buttons: &[((u32, u32, u32, u32), String)], screen: (u32, u32, u32, u32)) -> bool {
-    if !original || !xbox_pages::fixes() {
+/// unless the fixes are on and
+/// - "BACK" alone made it one of a light not shaped like a phone's screen: no phone (logged, `phone_refused`);
+/// - its buttons weren't read as a phone's, where 2.0.3's surest search finds a phone's screen (`sure_screen`): a phone
+///   (logged, `phone_sure`).
+///
+/// `f`: the frame the light was found in (its detail already checked, `phone_read::DETAIL_MIN`).
+pub fn is_phone(original: bool, buttons: &[((u32, u32, u32, u32), String)], screen: (u32, u32, u32, u32), f: &crate::frame::FrameData) -> bool {
+    if !xbox_pages::fixes() {
         return original;
+    }
+    if !original {
+        return contain::run(Part::Phone, || false, || sure_screen(buttons, screen, f));
     }
     contain::run(Part::Phone, || original, || {
         if crate::phone::phone_buttons(buttons) || screen_shaped(screen) {
@@ -71,6 +82,50 @@ pub fn is_phone(original: bool, buttons: &[((u32, u32, u32, u32), String)], scre
         );
         false
     })
+}
+
+/// A light found where a phone may be, its buttons not read as a phone's: still a phone when it's shaped like a phone's
+/// screen (`screen_shaped`) and 2.0.3's surest search (phone.rs `find_screen`: the largest bright, colourless region
+/// shaped like a phone held upright, filled for the most part — the first of `find_phone`'s searches) finds it, most
+/// of it the same box. As 1.6.5 took a screen it found so, with no buttons read; 2.0.3 wants them for every light.
+///
+/// The buttons are read by the system's reader (Windows' own on Windows). The words are clear on the picture, but a
+/// reader may not make them out: Linux's (Tesseract), in this copy's tests, read the gravel round them as letters —
+/// "SS", "TS DYNA", "BET PD BIC", "SEQ SCROLL", "AO MBACK", "NTS / BACK BACK" — in a phone held 2 and 3 degrees
+/// tilted (the whole picture turned, its buttons with it), the stream made 720p and back, two of six compressions of
+/// it, and a screenshot; 2.0.3 had no phone in any (1.6.5 one in each). PaddleOCR read them all. Windows' read every
+/// one the TV was sent in the user's session of 1 December (43 of 43, a chat, a profile, a chat with "SEND").
+/// Measured on every picture this copy has (the 20 cases' 462 frames, 133 earlier pictures, 10 made of a phone's):
+/// 6 phones more, and no light that isn't one — the lights found where there was no phone are 2.0.3's later, looser
+/// searches (cases 06, 08, 14), not shaped like a screen (case 20, 2.36 to 2.46 times as tall as wide), or with too
+/// little detail on them (a lit wall, a menu: 0.002, 0.007), which 2.0.3 turns down before this.
+fn sure_screen(buttons: &[((u32, u32, u32, u32), String)], screen: (u32, u32, u32, u32), f: &crate::frame::FrameData) -> bool {
+    if !screen_shaped(screen) {
+        return false;
+    }
+    let Some(sure) = crate::phone::find_screen(&f.rgba, f.w, f.h) else { return false };
+    if !mostly_same(sure, screen) {
+        return false;
+    }
+    super::linelog::emit(
+        "phone_sure",
+        serde_json::json!({
+            "why": "sure_screen_buttons_unread",
+            "screen": [screen.0, screen.1, screen.2, screen.3],
+            "tall": ((screen.3 as f64 / screen.2.max(1) as f64) * 100.0).round() / 100.0,
+            "buttons": buttons.iter().map(|(_, t)| super::linelog::excerpt(t)).collect::<Vec<_>>(),
+        }),
+    );
+    true
+}
+
+/// Two boxes most of the smaller one in both (eight tenths): the screen as found now and as made steady (phone.rs
+/// `steady_screen` keeps the last box while a smaller one inside it is found).
+fn mostly_same(a: (u32, u32, u32, u32), b: (u32, u32, u32, u32)) -> bool {
+    let (x0, y0) = (a.0.max(b.0) as u64, a.1.max(b.1) as u64);
+    let (x1, y1) = ((a.0 as u64 + a.2 as u64).min(b.0 as u64 + b.2 as u64), (a.1 as u64 + a.3 as u64).min(b.1 as u64 + b.3 as u64));
+    let smaller = (a.2 as u64 * a.3 as u64).min(b.2 as u64 * b.3 as u64);
+    x1 > x0 && y1 > y0 && smaller > 0 && (x1 - x0) * (y1 - y0) * 10 >= smaller * 8
 }
 
 /// The narrowest a message's bubble is with the fixes on, in hundredths of the picture's width (2.0.3's: 13): the
@@ -347,38 +402,91 @@ mod tests {
         w.iter().enumerate().map(|(i, t)| ((1650, 940 + 30 * i as u32, 120, 24), t.to_string())).collect()
     }
 
+    /// A 1080p picture made here: a dark scene (30), and a light box in it (`light`, in `colour`) when given.
+    fn scene(light: Option<((u32, u32, u32, u32), [u8; 3])>) -> crate::frame::FrameData {
+        let (w, h) = (1920u32, 1080u32);
+        let mut rgba = vec![30u8; (w * h * 4) as usize];
+        if let Some(((x0, y0, bw, bh), c)) = light {
+            for y in y0..y0 + bh {
+                for x in x0..x0 + bw {
+                    let i = ((y * w + x) * 4) as usize;
+                    rgba[i..i + 3].copy_from_slice(&c);
+                }
+            }
+        }
+        crate::frame::FrameData { w, h, rgba, seq: 1 }
+    }
+
     #[test]
     fn fork_back_alone_makes_a_phone_only_of_a_light_shaped_like_a_screen() {
         // (a phone's screen as found in a chat, a profile, a post: 461 × 702, 403 × 583, 403 × 672, the narrowest
         // found 1.73; a strip of sky down the picture's side, a wall beside a door, the pause menu's side panel)
         let phones = [(691, 184, 461, 702), (1114, 216, 403, 583), (1114, 216, 403, 672), (720, 216, 412, 713)];
         let not = [(23, 54, 407, 995), (474, 119, 252, 540), (540, 551, 197, 497), (31, 36, 415, 1015)];
+        let dark = scene(None);
         xbox_pages::test_active(Some(true));
         for s in phones {
             assert!(screen_shaped(s), "{s:?}");
-            assert!(is_phone(true, &words(&["VIEW BIO", "BACK"]), s), "a profile's buttons, a phone's screen: {s:?}");
-            assert!(is_phone(true, &words(&["BACK"]), s), "a short chat: {s:?}");
+            assert!(is_phone(true, &words(&["VIEW BIO", "BACK"]), s, &dark), "a profile's buttons, a phone's screen: {s:?}");
+            assert!(is_phone(true, &words(&["BACK"]), s, &dark), "a short chat: {s:?}");
         }
         for s in not {
             assert!(!screen_shaped(s), "{s:?}");
-            assert!(!is_phone(true, &words(&["SCRAP", "BACK"]), s), "a vehicle's card over the sky: {s:?}");
-            assert!(!is_phone(true, &words(&["AMOUNT", "DEPOSIT", "BACK"]), s), "the stash: {s:?}");
+            assert!(!is_phone(true, &words(&["SCRAP", "BACK"]), s, &dark), "a vehicle's card over the sky: {s:?}");
+            assert!(!is_phone(true, &words(&["AMOUNT", "DEPOSIT", "BACK"]), s, &dark), "the stash: {s:?}");
             // (a phone's own buttons: 2.0.3's decision, whatever the shape)
-            assert!(is_phone(true, &words(&["SCROLL", "BACK"]), s), "{s:?}");
-            assert!(is_phone(true, &words(&["SELECT", "BACK"]), s), "{s:?}");
-            assert!(is_phone(true, &words(&["OPTIONS", "VIEW COMMENTS", "BACK"]), s), "{s:?}");
+            assert!(is_phone(true, &words(&["SCROLL", "BACK"]), s, &dark), "{s:?}");
+            assert!(is_phone(true, &words(&["SELECT", "BACK"]), s, &dark), "{s:?}");
+            assert!(is_phone(true, &words(&["OPTIONS", "VIEW COMMENTS", "BACK"]), s, &dark), "{s:?}");
         }
-        // (no phone for 2.0.3: none here either)
-        assert!(!is_phone(false, &words(&["BACK"]), phones[0]));
+        // (no phone for 2.0.3, and no screen in the picture: none here either)
+        assert!(!is_phone(false, &words(&["BACK"]), phones[0], &dark));
         // (the fixes off — not an Xbox, the layer off, or turned off to compare: 2.0.3's decision as it is)
         xbox_pages::test_active(Some(false));
         for s in not {
-            assert!(is_phone(true, &words(&["SCRAP", "BACK"]), s));
+            assert!(is_phone(true, &words(&["SCRAP", "BACK"]), s, &dark));
         }
-        assert!(!is_phone(false, &words(&["SCROLL"]), phones[0]));
+        assert!(!is_phone(false, &words(&["SCROLL"]), phones[0], &dark));
         xbox_pages::test_active(None);
         // (a box with no width, which no search returns: not a screen, and no division by nothing)
         assert!(!screen_shaped((10, 10, 0, 500)));
+    }
+
+    #[test]
+    fn fork_a_screen_the_surest_search_finds_is_a_phone_with_its_buttons_unread() {
+        // a phone's screen, white and 1.55 times as tall as wide, in a dark scene: 2.0.3's surest search finds it; its
+        // buttons read as the gravel round them was ("SS"), or not at all
+        let phone = scene(Some(((690, 185, 460, 715), [215, 214, 210])));
+        let found = crate::phone::find_screen(&phone.rgba, phone.w, phone.h).expect("2.0.3's surest search finds the screen");
+        assert_eq!(crate::phone::find_phone(&phone.rgba, phone.w, phone.h), Some(found), "find_phone's first search");
+        xbox_pages::test_active(Some(true));
+        assert!(is_phone(false, &words(&["SS"]), found, &phone));
+        assert!(is_phone(false, &[], found, &phone));
+        // (as made steady: the last box, a little bigger, round the one found now)
+        let held = (found.0 - 6, found.1 - 6, found.2 + 12, found.3 + 12);
+        assert!(is_phone(false, &words(&["TS DYNA"]), held, &phone), "{held:?}");
+        // (the light the reading found elsewhere: not the screen this search finds)
+        assert!(!is_phone(false, &[], (100, 185, 460, 715), &phone));
+        // a strip of light down the picture's side, 2.4 times as tall as wide: no phone without its buttons
+        let strip = scene(Some(((30, 50, 410, 990), [215, 214, 210])));
+        let s = crate::phone::find_phone(&strip.rgba, strip.w, strip.h).expect("2.0.3 finds the strip");
+        assert!(!screen_shaped(s), "{s:?}");
+        assert!(!is_phone(false, &words(&["SCRAP"]), s, &strip));
+        // a light coloured by a street lamp (a screen under it, or a lit wall), which only 2.0.3's later, looser
+        // searches find: its buttons wanted, as 2.0.3 has it
+        let tinted = scene(Some(((690, 185, 460, 715), [205, 175, 135])));
+        assert!(crate::phone::find_screen(&tinted.rgba, tinted.w, tinted.h).is_none());
+        let t = crate::phone::find_phone(&tinted.rgba, tinted.w, tinted.h).expect("2.0.3's search for a tinted screen finds it");
+        assert!(screen_shaped(t), "{t:?}");
+        assert!(!is_phone(false, &[], t, &tinted));
+        // (the fixes off: 2.0.3's decision as it is)
+        xbox_pages::test_active(Some(false));
+        assert!(!is_phone(false, &words(&["SS"]), found, &phone));
+        xbox_pages::test_active(None);
+        // (boxes: most of the smaller one in both, or not; and none with nothing in it)
+        assert!(mostly_same((0, 0, 100, 100), (5, 5, 100, 100)));
+        assert!(!mostly_same((0, 0, 100, 100), (50, 0, 100, 100)));
+        assert!(!mostly_same((0, 0, 0, 100), (0, 0, 0, 100)));
     }
 
     #[test]
@@ -398,14 +506,16 @@ mod tests {
         fill(&mut f, 30, 50, 440, 1040, [215, 214, 210]);
         let found = crate::phone::find_phone(&f, w, h).expect("2.0.3 finds the strip");
         assert!(found.3 as f64 > found.2 as f64 * 2.2, "{found:?}");
+        let strip = crate::frame::FrameData { w, h, rgba: f, seq: 1 };
         xbox_pages::test_active(Some(true));
-        assert!(!is_phone(true, &words(&["SCRAP", "BACK"]), found));
-        assert!(is_phone(true, &words(&["SCROLL", "BACK"]), found), "a phone's own buttons: as 2.0.3 decides");
+        assert!(!is_phone(true, &words(&["SCRAP", "BACK"]), found, &strip));
+        assert!(is_phone(true, &words(&["SCROLL", "BACK"]), found, &strip), "a phone's own buttons: as 2.0.3 decides");
         // a phone's screen in the same scene, 1.55 times as tall as wide: a phone with "BACK" alone, as before
         let mut p = vec![30u8; (w * h * 4) as usize];
         fill(&mut p, 690, 185, 1150, 900, [215, 214, 210]);
         let found = crate::phone::find_phone(&p, w, h).expect("2.0.3 finds the screen");
-        assert!(is_phone(true, &words(&["BACK"]), found), "{found:?}");
+        let phone = crate::frame::FrameData { w, h, rgba: p, seq: 1 };
+        assert!(is_phone(true, &words(&["BACK"]), found, &phone), "{found:?}");
         xbox_pages::test_active(None);
     }
 
