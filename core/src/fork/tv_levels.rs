@@ -107,6 +107,29 @@ fn apply_with(state: &mut Value, constants: &HashSet<String>) {
     if let Some(screen) = state.get_mut("screen").filter(|s| !s.is_null()) {
         page(screen, constants);
     }
+    // the phone (2.0.3's): the message bubble's grey, its text's and its name's (chat.rs), a group chat's senders'
+    // names (its read's pieces), the screen's own — all measured in the stream, none the script's
+    if let Some(phone) = state.get_mut("phone").filter(|p| !p.is_null()) {
+        let measured = |v: &mut Value, keys: &[&str]| {
+            for k in keys {
+                if let Some(s) = v.get_mut(*k).and_then(|x| match x {
+                    Value::String(s) => Some(s),
+                    _ => None,
+                }) {
+                    *s = css_on_the_console(s, &HashSet::new());
+                }
+            }
+        };
+        measured(phone, &["screen_bg"]);
+        if let Some(chat) = phone.get_mut("chat").filter(|c| !c.is_null()) {
+            measured(chat, &["bg", "fg", "name_fg"]);
+        }
+        if let Some(items) = phone.get_mut("read").and_then(|r| r.get_mut("items")).and_then(Value::as_array_mut) {
+            for it in items {
+                measured(it, &["color"]);
+            }
+        }
+    }
     if let Some(shown) = state.get_mut("shown").and_then(Value::as_object_mut) {
         for line in shown.values_mut() {
             if let Some(s) = line.get_mut("segments") {
@@ -181,5 +204,35 @@ mod tests {
         // the user's style and this copy's own overlays: as they are
         assert_eq!(state["style"], before["style"]);
         assert_eq!(state["fork_hud"], before["fork_hud"]);
+    }
+
+    #[test]
+    fn fork_the_phones_measured_colours_at_the_consoles_levels() {
+        // a message sent's notice as measured in case 14 (its blue-grey #959eac on the stream), and a phone read whole
+        // with a group chat's sender's name in colour, one with none
+        let mut state = json!({
+            "phone": {
+                "chat": { "ar": "تم تسليم الطرد", "name": "جيسون", "bg": "#959eac", "fg": "#29303f", "name_fg": "#262c3b",
+                          "avatar": "data:image/png;base64,AB#123456", "rect": [0.865, 0.828, 0.116, 0.094] },
+                "screen": [0.36, 0.17, 0.24, 0.65], "screen_bg": "#cdcdcd",
+                "read": { "items": [{ "k": "msg", "from": "Lucia", "color": "#5a8cc8", "text": "…" }, { "k": "me", "from": "", "color": "" }] },
+            },
+        });
+        let before = state.clone();
+        xbox_pages::test_active(Some(false));
+        apply(&mut state);
+        assert_eq!(state, before, "only on an Xbox with the fixes on");
+        xbox_pages::test_active(None);
+        apply_with(&mut state, &HashSet::new());
+        let c = &state["phone"]["chat"];
+        assert_eq!(c["bg"], "#bbc6d6");
+        assert_eq!(c["fg"], "#3e4657");
+        assert_eq!(c["name_fg"], "#3a4153");
+        assert_eq!(state["phone"]["screen_bg"], "#fcfcfc");
+        assert_eq!(state["phone"]["read"]["items"][0]["color"], "#77b1f7");
+        // (no colour: as it is; words and pictures untouched)
+        assert_eq!(state["phone"]["read"]["items"][1]["color"], "");
+        assert_eq!(c["avatar"], before["phone"]["chat"]["avatar"]);
+        assert_eq!(c["ar"], before["phone"]["chat"]["ar"]);
     }
 }

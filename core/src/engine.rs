@@ -3098,7 +3098,7 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
         // (a phone's buttons, or "BACK" alone: a short chat has no "SCROLL")
         let fork_is = crate::phone::phone_buttons(&read) || read.iter().any(|(_, t)| t == "BACK"); // fork: (kept for the measurement log, below)
         crate::fork::evidence::phone_buttons(&read, fork_is); // fork: measurement log (the buttons read, and whether they make a phone)
-        fork_is // fork: (as before)
+        crate::fork::phone_fix::is_phone(fork_is, &read, scr) // fork: on Xbox, "BACK" alone makes a phone only of a light shaped like a phone's screen (fork/phone_fix.rs)
     } else {
         guard.as_ref().is_some_and(|s| s.buttons.1)
     };
@@ -3202,7 +3202,9 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
                     let mut slants: Vec<f64> = lines.iter().filter(|l| l.r[0] - l.l[0] > 3.0 * l.h).map(|l| (l.r[1] - l.l[1]).atan2(l.r[0] - l.l[0]).to_degrees()).collect();
                     slants.sort_by(f64::total_cmp);
                     let tilt = slants.get(slants.len() / 2).copied().unwrap_or(0.0).clamp(-30.0, 30.0);
+                    let fork_kept = crate::fork::phone_fix::lines_for_the_picture(&lines); // fork: (the chat's picture, below: on an Xbox with the fixes on only — fork/phone_fix.rs)
                     let (title, mut items) = pr::page(lines, shot.col, shot.bottom, &|l| shot.tint(l), &|l| shot.ink(l), &|l| shot.white_on_blue(l), &|h, b| shot.art(h, b));
+                    let fork_tv = crate::fork::phone_fix::tv_phone(f, scr, &shot, &fork_kept, &title, &c.target_lang); // fork: this copy's part for the TV — the chat's picture and name, the bubbles clear of the dialogue (fork/phone_fix.rs)
                     // fork: measurement log: what the read made of the phone, before its translation (fork/evidence.rs)
                     crate::fork::evidence::phone_whole(fork_t.elapsed(), c.reader_paddle("chat"), fork_lines, &title, &items.iter().map(|it| (it.k, it.from.as_str(), it.en.as_str(), it.emojis.len())).collect::<Vec<_>>());
                     // (each piece's top as a share of the frame's height: drawn level with it)
@@ -3219,6 +3221,7 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
                         let _ = tx.send(phone_page(&c, &memory, dir, title, items).map(|mut v| {
                             v["tilt"] = serde_json::json!((tilt * 10.0).round() / 10.0);
                             v["box"] = serde_json::json!(bx);
+                            if let Some(x) = fork_tv { v["fork"] = x; } // fork: (drawn by web/common.js `forkChatHeader`, `forkPhoneMakeWay`)
                             v
                         }));
                     });

@@ -25,8 +25,9 @@
 //!   from an Xbox and its switch is on);
 //! - `page_keep`: on Xbox, a followed page's title, tabs and buttons kept from one read to the next while
 //!   their picture is the same (the original's own rule for the page's lines);
-//! - `phone_fix`: the phone on Xbox (found in a scene's colour cast, a steady size, its colours as the TV shows the
-//!   game, a message kept while it's on the screen);
+//! - `phone_fix`: the phone on Xbox, over 2.0.3's own (read whole): "BACK" alone a phone only of a light shaped like a
+//!   phone's screen; a message's notice as narrow as its words; a map pin's card under the chat's bar; the chat's
+//!   picture and name on the TV, its bubbles clear of the dialogue and whole (with web/common.js);
 //! - `hud`: this copy's own overlays on Xbox beside the subtitles (the game's interaction prompts at the bottom right);
 //! - `contain`: this copy's parts on the reading's path held apart from it (a fault in one turns that part off for the
 //!   session, logged; the original's reading goes on);
@@ -39,6 +40,7 @@ pub mod cpu;
 pub mod evidence;
 pub mod linelog;
 pub mod page_keep;
+pub mod phone_fix;
 pub mod presence;
 pub mod settings;
 pub mod timeline;

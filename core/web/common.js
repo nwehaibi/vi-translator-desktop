@@ -570,6 +570,66 @@ window.AS = (() => {
     }
   }
 
+  // fork: this copy's part in the phone's bubbles on the TV — from its reading's `fork` (fork/phone_fix.rs `tv_phone`: on an
+  // Xbox with its fixes on; else none of this, 2.0.3's own drawing):
+  // - the chat's header over its bubbles, as the phone has it at its top: its name and, after it, its picture cut out of
+  //   the phone's bar (2.0.3 draws the bubbles alone). A tag in the middle, as light as the contact's bubbles.
+  function forkChatHeader(list, head, background) {
+    const tag = document.createElement("div");
+    Object.assign(tag.style, { flex: "none", alignSelf: "center", display: "flex", alignItems: "center", gap: "0.4em", maxWidth: "92%", boxSizing: "border-box", padding: head.name ? "0.15em 0.2em 0.15em 0.7em" : "0.15em", borderRadius: "1.2em", background, boxShadow: "0 1px 4px rgba(0,0,0,0.25)", direction: "ltr", fontWeight: "700", fontSize: "0.9em" });
+    if (head.name) {
+      const name = document.createElement("div");
+      Object.assign(name.style, { minWidth: "0", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", unicodeBidi: "plaintext", direction: dir() });
+      name.textContent = head.name;
+      tag.appendChild(name);
+    }
+    const img = document.createElement("img");
+    img.src = head.picture;
+    Object.assign(img.style, { width: "1.9em", height: "1.9em", flex: "none", maxWidth: "none", borderRadius: "50%", objectFit: "cover" });
+    tag.appendChild(img);
+    list.appendChild(tag);
+  }
+  // - the bubbles clear of the dialogue under them (the subtitle's line): the column's foot raised over the original's
+  //   text it meets — and kept there while the phone stays where it was put (`P.screen`), the bubbles not jumping each
+  //   time a line comes and goes — then the bubbles whole: as big as fits. (2.0.3's fitting asks scrollHeight, and what
+  //   runs past a column whose stack sits at its foot — flex-end — is over its top, which scrollHeight leaves out: it
+  //   stopped short, and the header and the oldest messages were cut off at the top.) No smaller than 2.0.3's smallest
+  //   (12 steps of 0.94 from its first size); past that, the oldest left out whole, the header first, rather than cut
+  //   across — the latest are at the foot, as on the phone. The font's size it ends at.
+  const FORK_WAY = { key: "", bottom: Infinity };
+  function forkPhoneMakeWay(root, list, P, fs, first) {
+    const H = root.clientHeight, key = `${P.screen}|${root.clientWidth}x${H}`;
+    if (FORK_WAY.key !== key) [FORK_WAY.key, FORK_WAY.bottom] = [key, Infinity];
+    const texty = (e) => Array.prototype.some.call(e.childNodes, (n) => n.nodeType === 3 && n.textContent.trim());
+    const L = list.getBoundingClientRect();
+    const others = root.parentElement ? root.parentElement.querySelectorAll("*") : [];
+    for (let i = 0; i < others.length; i++) {
+      const e = others[i];
+      if (root.contains(e) || !texty(e)) continue;
+      const r = e.getBoundingClientRect();
+      // (a line across from the column, its lower half: the dialogue's)
+      if (r.width && r.height && r.left < L.right - 1 && L.left < r.right - 1 && r.top < L.bottom && r.bottom > L.top + L.height / 2) FORK_WAY.bottom = Math.min(FORK_WAY.bottom, r.top - 0.01 * H);
+    }
+    const top = parseFloat(list.style.top), height = parseFloat(list.style.height);
+    if (L.bottom > FORK_WAY.bottom && height > 0) {
+      // (the column turned with the phone: its lowest corner over the line, no less than a third of its height left)
+      list.style.height = `${Math.max(height / 3, height - (L.bottom - FORK_WAY.bottom))}px`;
+    }
+    const pad = parseFloat(getComputedStyle(list).paddingTop) || 0;
+    const shown = () => Array.prototype.filter.call(list.children, (c) => c.style.display !== "none");
+    const over = () => {
+      const s = shown();
+      return s.length > 0 && (s[0].offsetTop < pad - 1 || list.scrollHeight > list.clientHeight + 1);
+    };
+    const least = first * Math.pow(0.94, 12);
+    while (over() && fs * 0.94 >= least - 0.01) {
+      fs *= 0.94;
+      list.style.fontSize = `${fs}px`;
+    }
+    while (over() && shown().length > 1) shown()[0].style.display = "none";
+    return fs;
+  }
+
   function renderPhoneRead(root, P) {
     const W = root.clientWidth, H = root.clientHeight;
     if (!W || !H) return;
@@ -679,6 +739,7 @@ window.AS = (() => {
       svg.appendChild(p);
       parent.appendChild(svg);
     };
+    if (R.fork && R.fork.header && R.fork.header.picture) forkChatHeader(list, R.fork.header, WHITE); // fork: the chat's name and picture over its bubbles (above)
     let lastBubble = null;
     const tailed = [];
     for (const it of items) {
@@ -747,6 +808,7 @@ window.AS = (() => {
       fs *= 0.94;
       list.style.fontSize = `${fs}px`;
     }
+    if (R.fork) fs = forkPhoneMakeWay(root, list, P, fs, 0.058 * sw); // fork: clear of the dialogue's line, and whole (forkPhoneMakeWay, above)
     // Each bubble level with its original: its top where the original's is, unless the one before it (the Arabic
     // longer than the English) reaches further down — then just under it.
     if (placed) {

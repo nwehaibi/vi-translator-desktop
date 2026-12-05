@@ -43,7 +43,7 @@ fn px(rgba: &[u8], fw: u32, x: u32, y: u32) -> [u8; 3] {
 fn light(p: [u8; 3]) -> bool {
     let (lo, hi) = (*p.iter().min().unwrap(), *p.iter().max().unwrap());
     let (grey, tinted) = crate::fork::xbox_pages::bubble_light(140, 195); // fork: on an Xbox, its stream's levels
-    (lo >= grey && hi - lo <= 25) || (lo >= tinted && hi - lo <= 60)
+    (lo >= grey && hi - lo <= crate::fork::phone_fix::bubble_grey_spread(25)) || (lo >= tinted && hi - lo <= 60) // fork: on an Xbox, a message sent's blue-grey (fork/phone_fix.rs)
 }
 
 /// The bubble's box, when one is up: the largest light, colourless region in the picture's bottom
@@ -110,10 +110,10 @@ pub fn find_bubble(rgba: &[u8], fw: u32, fh: u32) -> Option<(u32, u32, u32, u32)
     let fill = (n * s * s) as f64 / (bw * bh) as f64;
     let right = ax + (x1 + 1) * s;
     let on_its_own = x0 > 0 && y0 > 0 && x1 + 1 < cw - 1;
-    if !(on_its_own && bw * 100 >= fw * 13 && bw * 100 <= fw * 26 && bh * 100 >= fh * 5 && bh * 100 <= fh * 28 && fill >= 0.7 && right * 100 >= fw * 95) {
+    if !(on_its_own && crate::fork::phone_fix::bubble_wide_enough(bw, bh, fw, fh) && bw * 100 <= fw * 26 && bh * 100 >= fh * 5 && bh * 100 <= fh * 28 && fill >= 0.7 && right * 100 >= fw * 95) { // fork: (on an Xbox, a message's notice as narrow as its words: fork/phone_fix.rs)
         return None;
     }
-    let rect = (ax + x0 * s, ay + y0 * s, bw, bh);
+    let rect = crate::fork::phone_fix::bubble_alone(rgba, fw, fh, (ax + x0 * s, ay + y0 * s, bw, bh)); // fork: on an Xbox, not the box under it (fork/phone_fix.rs)
     // dark text in it, not a blank light patch or a busy one
     let (mut dark, mut all) = (0u32, 0u32);
     for y in (rect.1..rect.1 + rect.3).step_by(2) {

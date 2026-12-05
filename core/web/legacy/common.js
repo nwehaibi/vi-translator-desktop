@@ -1,4 +1,4 @@
-// Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 15d849f1b1939c4e124c2490a8428ab9ba1481c858e6cab16bf86263d3dca23b): don't edit by hand
+// Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 725d21571c1dc411253adfc87cc440b5dd1646c9b547ccad0589532818ed91d1): don't edit by hand
 var _excluded = ["tail"];
 function _callSpread(a, e, l) { return a.apply(e, l); }
 function _toConsumableArray(r) { var a = _iterableToArray(r); return a === r ? _arrayLikeToArray(r) : a || _unsupportedIterableToArray(r) || _nonIterableSpread(); }
@@ -665,6 +665,98 @@ window.AS = function () {
       }
     }
   }
+  function forkChatHeader(list, head, background) {
+    var tag = document.createElement("div");
+    Object.assign(tag.style, {
+      flex: "none",
+      alignSelf: "center",
+      display: "flex",
+      alignItems: "center",
+      gap: "0.4em",
+      maxWidth: "92%",
+      boxSizing: "border-box",
+      padding: head.name ? "0.15em 0.2em 0.15em 0.7em" : "0.15em",
+      borderRadius: "1.2em",
+      background: background,
+      boxShadow: "0 1px 4px rgba(0,0,0,0.25)",
+      direction: "ltr",
+      fontWeight: "700",
+      fontSize: "0.9em"
+    });
+    if (head.name) {
+      var name = document.createElement("div");
+      Object.assign(name.style, {
+        minWidth: "0",
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+        whiteSpace: "nowrap",
+        unicodeBidi: "plaintext",
+        direction: dir()
+      });
+      name.textContent = head.name;
+      tag.appendChild(name);
+    }
+    var img = document.createElement("img");
+    img.src = head.picture;
+    Object.assign(img.style, {
+      width: "1.9em",
+      height: "1.9em",
+      flex: "none",
+      maxWidth: "none",
+      borderRadius: "50%",
+      objectFit: "cover"
+    });
+    tag.appendChild(img);
+    list.appendChild(tag);
+  }
+  var FORK_WAY = {
+    key: "",
+    bottom: Infinity
+  };
+  function forkPhoneMakeWay(root, list, P, fs, first) {
+    var H = root.clientHeight,
+      key = "".concat(P.screen, "|").concat(root.clientWidth, "x").concat(H);
+    if (FORK_WAY.key !== key) {
+      var _ref9 = [key, Infinity];
+      FORK_WAY.key = _ref9[0];
+      FORK_WAY.bottom = _ref9[1];
+    }
+    var texty = function texty(e) {
+      return Array.prototype.some.call(e.childNodes, function (n) {
+        return n.nodeType === 3 && n.textContent.trim();
+      });
+    };
+    var L = list.getBoundingClientRect();
+    var others = root.parentElement ? root.parentElement.querySelectorAll("*") : [];
+    for (var i = 0; i < others.length; i++) {
+      var e = others[i];
+      if (root.contains(e) || !texty(e)) continue;
+      var r = e.getBoundingClientRect();
+      if (r.width && r.height && r.left < L.right - 1 && L.left < r.right - 1 && r.top < L.bottom && r.bottom > L.top + L.height / 2) FORK_WAY.bottom = Math.min(FORK_WAY.bottom, r.top - 0.01 * H);
+    }
+    var top = parseFloat(list.style.top),
+      height = parseFloat(list.style.height);
+    if (L.bottom > FORK_WAY.bottom && height > 0) {
+      list.style.height = "".concat(Math.max(height / 3, height - (L.bottom - FORK_WAY.bottom)), "px");
+    }
+    var pad = parseFloat(getComputedStyle(list).paddingTop) || 0;
+    var shown = function shown() {
+      return Array.prototype.filter.call(list.children, function (c) {
+        return c.style.display !== "none";
+      });
+    };
+    var over = function over() {
+      var s = shown();
+      return s.length > 0 && (s[0].offsetTop < pad - 1 || list.scrollHeight > list.clientHeight + 1);
+    };
+    var least = first * Math.pow(0.94, 12);
+    while (over() && fs * 0.94 >= least - 0.01) {
+      fs *= 0.94;
+      list.style.fontSize = "".concat(fs, "px");
+    }
+    while (over() && shown().length > 1) shown()[0].style.display = "none";
+    return fs;
+  }
   function renderPhoneRead(root, P) {
     var W = root.clientWidth,
       H = root.clientHeight;
@@ -692,9 +784,9 @@ window.AS = function () {
     var placed = false;
     var screenBottom = Array.isArray(R.box) ? (R.box[1] + R.box[3]) * H : null;
     var t = tilt * Math.PI / 180,
-      _ref9 = [Math.cos(t), Math.sin(t)],
-      ct = _ref9[0],
-      st = _ref9[1];
+      _ref0 = [Math.cos(t), Math.sin(t)],
+      ct = _ref0[0],
+      st = _ref0[1];
     var piv = [0, 0],
       half = 0;
     if (placed) {
@@ -818,6 +910,7 @@ window.AS = function () {
       svg.appendChild(p);
       parent.appendChild(svg);
     };
+    if (R.fork && R.fork.header && R.fork.header.picture) forkChatHeader(list, R.fork.header, WHITE);
     var lastBubble = null;
     var tailed = [];
     var _iterator2 = _createForOfIteratorHelper(items),
@@ -944,6 +1037,7 @@ window.AS = function () {
       fs *= 0.94;
       list.style.fontSize = "".concat(fs, "px");
     }
+    if (R.fork) fs = forkPhoneMakeWay(root, list, P, fs, 0.058 * sw);
     if (placed) {
       var gapPx = 0.4 * fs;
       var bottom = 0;
@@ -1003,9 +1097,9 @@ window.AS = function () {
         return p.title;
       });
       if (tP) {
-        var _ref0 = [tP, Date.now()];
-        PHONE_TITLE.p = _ref0[0];
-        PHONE_TITLE.at = _ref0[1];
+        var _ref1 = [tP, Date.now()];
+        PHONE_TITLE.p = _ref1[0];
+        PHONE_TITLE.at = _ref1[1];
       } else if (P.list) PHONE_TITLE.p = null;else if (PHONE_TITLE.p) P = Object.assign({}, P, {
         pieces: [PHONE_TITLE.p].concat(P.pieces)
       });
@@ -1063,9 +1157,9 @@ window.AS = function () {
       panelTop = P.screen_own[1] * H;
     } else {
       var tr = Math.abs(+P.turn || 0) > 0.3 ? Math.abs(+P.turn) * Math.PI / 180 : 0;
-      var _ref1 = [Math.cos(tr), Math.sin(tr)],
-        ct = _ref1[0],
-        st2 = _ref1[1];
+      var _ref10 = [Math.cos(tr), Math.sin(tr)],
+        ct = _ref10[0],
+        st2 = _ref10[1];
       var c2 = ct * ct - st2 * st2;
       colW = sw;
       th = sh;
@@ -1237,11 +1331,11 @@ window.AS = function () {
       var r = function r(d) {
         return d * Math.PI / 180;
       };
-      var _ref10 = [Math.cos(r(T.turn)), Math.sin(r(T.turn)), -Math.sin(r(T.turn + T.slant)), Math.cos(r(T.turn + T.slant))],
-        a = _ref10[0],
-        b = _ref10[1],
-        c = _ref10[2],
-        d2 = _ref10[3];
+      var _ref11 = [Math.cos(r(T.turn)), Math.sin(r(T.turn)), -Math.sin(r(T.turn + T.slant)), Math.cos(r(T.turn + T.slant))],
+        a = _ref11[0],
+        b = _ref11[1],
+        c = _ref11[2],
+        d2 = _ref11[3];
       Object.assign(body.style, {
         transformOrigin: "".concat(sx + sw / 2 - (x - side), "px ").concat(sy + sh / 2 - (panelTop - topB), "px"),
         transform: "matrix(".concat(a.toFixed(4), ", ").concat(b.toFixed(4), ", ").concat(c.toFixed(4), ", ").concat(d2.toFixed(4), ", 0, 0)")
@@ -1296,9 +1390,9 @@ window.AS = function () {
             ph.owner = best;
             var tb = (best.rect[1] + best.rect[3]) * H + 0.3 * fs;
             if (ph[1] < tb) {
-              var _ref11 = [ph[3] - (tb - ph[1]), tb];
-              ph[3] = _ref11[0];
-              ph[1] = _ref11[1];
+              var _ref12 = [ph[3] - (tb - ph[1]), tb];
+              ph[3] = _ref12[0];
+              ph[1] = _ref12[1];
             }
           }
         }
@@ -1364,12 +1458,12 @@ window.AS = function () {
         }
         h.y = y;
         if (h.pending && !p.pending) {
-          var _ref12 = [[], p.ar, !!p.label, p.name || "", false];
-          h.hist = _ref12[0];
-          h.ar = _ref12[1];
-          h.label = _ref12[2];
-          h.name = _ref12[3];
-          h.pending = _ref12[4];
+          var _ref13 = [[], p.ar, !!p.label, p.name || "", false];
+          h.hist = _ref13[0];
+          h.ar = _ref13[1];
+          h.label = _ref13[2];
+          h.name = _ref13[3];
+          h.pending = _ref13[4];
         }
         if (p.pending && !h.pending) {
           h.p = Object.assign({}, p, {
@@ -1405,10 +1499,10 @@ window.AS = function () {
             _best$slice$split2 = _slicedToArray(_best$slice$split, 2),
             w0 = _best$slice$split2[0],
             n0 = _best$slice$split2[1];
-          var _ref13 = [best[0] === "L", w0, n0];
-          h.label = _ref13[0];
-          h.ar = _ref13[1];
-          h.name = _ref13[2];
+          var _ref14 = [best[0] === "L", w0, n0];
+          h.label = _ref14[0];
+          h.ar = _ref14[1];
+          h.name = _ref14[2];
         }
         h.p = Object.assign({}, p, {
           ar: h.ar,
@@ -1457,9 +1551,9 @@ window.AS = function () {
             delete PHONE_ROWS[_k6];
             return 0;
           }
-          var _ref14 = [r.p.rect[1], r.p.rect[3]],
-            ry = _ref14[0],
-            rh = _ref14[1];
+          var _ref15 = [r.p.rect[1], r.p.rect[3]],
+            ry = _ref15[0],
+            rh = _ref15[1];
           if (!pieces.some(function (q) {
             return q.rect[1] < ry + rh && ry < q.rect[1] + q.rect[3];
           })) pieces.push(r.p);
@@ -1750,9 +1844,9 @@ window.AS = function () {
             for (_iterator16.s(); !(_step16 = _iterator16.n()).done;) {
               var _ph2 = _step16.value;
               if (_ph2.owner === _p4) {
-                var _ref17 = [Math.min(_bx[0], _ph2[0] - 0.4 * fs), Math.max(_bx[0] + _bx[2], _ph2[0] + _ph2[2] + 0.4 * fs)],
-                  x0 = _ref17[0],
-                  x1 = _ref17[1];
+                var _ref18 = [Math.min(_bx[0], _ph2[0] - 0.4 * fs), Math.max(_bx[0] + _bx[2], _ph2[0] + _ph2[2] + 0.4 * fs)],
+                  x0 = _ref18[0],
+                  x1 = _ref18[1];
                 _bx = [x0, _bx[1], x1 - x0, _ph2[1] + _ph2[3] + 0.4 * fs - _bx[1]];
                 _d5.dataset.photo = "1";
                 _ph2.taken = true;
@@ -1772,9 +1866,9 @@ window.AS = function () {
                 owner = _step17$value[1];
               if (owner !== _p4) continue;
               var cb = [_c.rect[0] * W - 0.9 * fs, _c.rect[1] * H - 0.55 * fs, _c.rect[2] * W + 1.8 * fs, _c.rect[3] * H + 1.1 * fs];
-              var _ref18 = [Math.min(_bx[0], cb[0] - 0.5 * fs), Math.max(_bx[0] + _bx[2], cb[0] + cb[2] + 0.5 * fs)],
-                _x = _ref18[0],
-                _x2 = _ref18[1];
+              var _ref19 = [Math.min(_bx[0], cb[0] - 0.5 * fs), Math.max(_bx[0] + _bx[2], cb[0] + cb[2] + 0.5 * fs)],
+                _x = _ref19[0],
+                _x2 = _ref19[1];
               _bx = [_x, _bx[1], _x2 - _x, cb[1] + cb[3] + 0.5 * fs - _bx[1]];
               _d5.dataset.photo = "1";
               _c.cardBox = cb;
@@ -1810,13 +1904,13 @@ window.AS = function () {
           top = panelTop + _bx[1];
           if (!_p4.boxed) {
             var _own = ownB;
-            var _ref15 = [_bx[2], _bx[3]],
-              w = _ref15[0],
-              h = _ref15[1];
+            var _ref16 = [_bx[2], _bx[3]],
+              w = _ref16[0],
+              h = _ref16[1];
             var _r4 = Math.min(0.45 * fs, h / 2, w / 2);
-            var _ref16 = [0.6 * fs, Math.min(0.8 * fs, h - _r4)],
-              tw = _ref16[0],
-              th2 = _ref16[1];
+            var _ref17 = [0.6 * fs, Math.min(0.8 * fs, h - _r4)],
+              tw = _ref17[0],
+              th2 = _ref17[1];
             var sw2 = _p4.edge ? Math.max(1.5, 0.1 * fs) : 0;
             var path = _own ? "M".concat(_r4, ",0 H").concat(w - _r4, " Q").concat(w, ",0 ").concat(w, ",").concat(_r4, " V").concat(h - th2, " L").concat(w + tw, ",").concat(h, " H").concat(_r4, " Q0,").concat(h, " 0,").concat(h - _r4, " V").concat(_r4, " Q0,0 ").concat(_r4, ",0 Z") : "M".concat(_r4, ",0 H").concat(w - _r4, " Q").concat(w, ",0 ").concat(w, ",").concat(_r4, " V").concat(h - _r4, " Q").concat(w, ",").concat(h, " ").concat(w - _r4, ",").concat(h, " H").concat(-tw, " L0,").concat(h - th2, " V").concat(_r4, " Q0,0 ").concat(_r4, ",0 Z");
             var shape = document.createElement("div");

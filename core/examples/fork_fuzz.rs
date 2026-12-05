@@ -8,13 +8,14 @@
 //! Exits 1 on a fault, with where it was (Fork guard runs it on the made-up frames).
 //!
 //! cargo run --release --manifest-path core/Cargo.toml --example fork_fuzz -- [rounds] [frame.png|jpg]...
-// (on 2.0.3, this copy's prompts, card and phone come back phase by phase, each with its own checks here; the
-// pictures, boxes and words made for them are kept for them meanwhile)
+// (on 2.0.3, this copy's parts come back phase by phase, each with its own checks here: the phone's (phase 3) are back,
+// with the Xbox layer's fixes on; the prompts and the card's (phase 4) to come — the pictures, boxes and words made for
+// them are kept for them meanwhile)
 #![allow(dead_code, unused_imports, unused_variables)]
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use vi_translator_core::fork::{evidence, presence};
+use vi_translator_core::fork::{evidence, phone_fix, presence};
 use vi_translator_core::frame::FrameData;
 use vi_translator_core::ocr::{Ocr, RawWord, TextEngine, Word};
 use vi_translator_core::phone::{self, Piece};
@@ -164,6 +165,14 @@ fn words(w: u32, h: u32, n: u32) -> Vec<Word> {
         .collect()
 }
 
+/// A line as the reading gives it: anywhere in a picture `w` × `h` and past it, level or slanted, of any height (none,
+/// a pixel, a picture's), now and then backwards (its right end before its left).
+fn odd_line(w: u32, h: u32) -> vi_translator_core::ocr::TextLine {
+    let (x, y) = (span(-40, w as i64 + 40) as f64, span(-40, h as i64 + 40) as f64);
+    let len = span(-20, w as i64) as f64;
+    vi_translator_core::ocr::TextLine { t: TEXTS[below(TEXTS.len() as u32) as usize].to_string(), l: [x, y], r: [x + len, y + span(-30, 30) as f64], h: [0.0, 1.0, span(2, 80) as f64, h as f64][below(4) as usize] }
+}
+
 static WHERE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 fn run(name: &str, f: impl FnOnce()) -> bool {
@@ -183,6 +192,10 @@ fn main() {
         WHERE.lock().unwrap().push(format!("{at} {msg}"));
     }));
     let ocr = Ocr::with_engine(Box::new(FuzzText));
+    // (this copy's fixes for the phone on an Xbox: on, as on the user's Xbox — the switch on, an Xbox the source)
+    vi_translator_core::fork::xbox_pages::set_switch(true);
+    vi_translator_core::fork::xbox_pages::follow("xbox:probe");
+    assert!(vi_translator_core::fork::xbox_pages::fixes(), "the Xbox layer's fixes didn't turn on");
     let sizes = [(1u32, 1u32), (2, 2), (7, 5), (8, 8), (16, 9), (33, 17), (64, 36), (100, 1), (1, 100), (120, 90), (320, 180), (641, 359), (1280, 720), (1790, 1024), (1920, 1080)];
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rounds: u32 = args.first().and_then(|a| a.parse().ok()).unwrap_or(3);
@@ -241,6 +254,73 @@ fn main() {
                         }
                         let _ = presence::text_in(f, [0.1, 0.8, 0.8, 0.2], centred);
                         let _ = presence::text_in(f, [0.0, 0.0, 1.0, 1.0], centred);
+                    }
+                });
+                // phase 3, the phone on an Xbox (fork/phone_fix.rs), with the fixes on: a phone or not by its buttons and
+                // its screen's shape; a message's notice cut off the box under it; a map pin's card under the chat's bar;
+                // the chat's picture at the bar's end — on the original's phone search's box (or a box anywhere, past the
+                // edges) and its own picture to read, the lines the reading gives anywhere in it and past it
+                check("phone_fix::is_phone", &mut || {
+                    for _ in 0..3 {
+                        let buttons: Vec<_> = (0..below(4)).map(|_| (a_box(w, h), TEXTS[below(TEXTS.len() as u32) as usize].to_string())).collect();
+                        let _ = phone_fix::is_phone(below(2) == 0, &buttons, a_box(w, h));
+                    }
+                });
+                check("phone_fix::bubble_alone", &mut || {
+                    for _ in 0..3 {
+                        let _ = phone_fix::bubble_alone(&f.rgba, w, h, a_box(w, h));
+                    }
+                });
+                check("phone_fix::pin_under_the_bar", &mut || {
+                    for _ in 0..3 {
+                        let (bar, line) = (odd_line(w, h), odd_line(w, h));
+                        let ink = |_: &vi_translator_core::ocr::TextLine| ["#41afd1", "#fcfcfc", "", "#zz", "#4"][below(5) as usize].to_string();
+                        let emojis = vec![Some(vi_translator_core::phone_read::EmojiAt { x: span(-50, w as i64 * 2) as f64, y: span(-50, h as i64 * 2) as f64, w: below(80) as f64, h: below(80) as f64, img: String::new(), ch: None }), None];
+                        let _ = phone_fix::pin_under_the_bar(&bar, &line, span(-5, 60) as f64, &ink, &emojis);
+                    }
+                });
+                check("phone_fix::tv_phone (the chat's picture)", &mut || {
+                    let scr = if below(2) == 0 { phone::find_phone(&f.rgba, w, h) } else { Some(a_box(w, h)) };
+                    let Some(scr) = scr else { return };
+                    let Some(shot) = vi_translator_core::phone_read::shot(f, scr) else { return };
+                    for title in ["Donnie", "@ShirleyBaker", "", "Moses Watkins, Ja…", "A"] {
+                        let mut lines: Vec<_> = (0..below(4)).map(|_| odd_line(shot.crop.w, shot.crop.h)).collect();
+                        if let Some(l) = lines.first_mut() {
+                            l.t = title.to_string();
+                        }
+                        let lines = phone_fix::lines_for_the_picture(&lines);
+                        let _ = phone_fix::tv_phone(f, scr, &shot, &lines, title, "ar");
+                    }
+                    // and a chat's bar drawn on the frame: its name's line where the reading would give it (level or
+                    // slanted, of any height), a round picture at the bar's end — anywhere about the box, against the
+                    // picture's edges and past them, so the picture's own search and its cut-out are reached
+                    let (lh, slant) = (span(1, 60) as f64, span(-15, 15) as f64 / 100.0);
+                    let end = (scr.0 + scr.2) as f64;
+                    let (xa, xb) = (scr.0 as f64 + scr.2 as f64 * 0.4, scr.0 as f64 + scr.2 as f64 * 0.6);
+                    let ya = span(scr.1 as i64 - 20, (scr.1 + scr.3) as i64 + 20) as f64;
+                    let (cx, cy, r) = (end - 1.5 * lh, ya + slant * (end - 1.5 * lh - (xa + xb) / 2.0), lh * (0.3 + below(70) as f64 / 100.0));
+                    let mut rgba = f.rgba.clone();
+                    for y in 0..h {
+                        for x in 0..w {
+                            let (fx, fy) = (x as f64, y as f64);
+                            let on_bar = fx >= scr.0 as f64 && fx < end && (fy - (ya + slant * (fx - (xa + xb) / 2.0))).abs() < lh;
+                            let on_disk = (fx - cx).powi(2) + (fy - cy).powi(2) < r * r;
+                            if on_bar || on_disk {
+                                let i = ((y * w + x) * 4) as usize;
+                                rgba[i..i + 3].copy_from_slice(if on_disk { &[120, 70, 40] } else { &[200, 200, 205] });
+                            }
+                        }
+                    }
+                    let g = FrameData { w, h, rgba, seq: 1 };
+                    let Some(shot) = vi_translator_core::phone_read::shot(&g, scr) else { return };
+                    let (x0, y0, k) = (shot.frame_x(0.0), shot.frame_y(0.0), 1.0 / (shot.frame_x(1.0) - shot.frame_x(0.0)));
+                    let ys = |x: f64| ya + slant * (x - (xa + xb) / 2.0);
+                    let bar = vi_translator_core::ocr::TextLine { t: "Donnie".into(), l: [(xa - x0) * k, (ys(xa) - y0) * k], r: [(xb - x0) * k, (ys(xb) - y0) * k], h: lh * k };
+                    let lines = phone_fix::lines_for_the_picture(&[bar]);
+                    if let Some(v) = phone_fix::tv_phone(&g, scr, &shot, &lines, "Donnie", ["ar", "en", "fr"][below(3) as usize]) {
+                        if !v["header"].is_null() {
+                            hit("phone_fix::tv_phone: a chat's picture found (a made-up bar)");
+                        }
                     }
                 });
                 check("evidence::region_diff", &mut || {

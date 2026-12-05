@@ -1,0 +1,643 @@
+//! The phone on Xbox, over 2.0.3's own phone (read whole, `engine.rs` `phone_whole`; see FORK.md: "الهاتف على Xbox
+//! (2.0.3)"), while this copy's Xbox fixes are on (`xbox_pages::fixes`). Each fix from something measured, and none of
+//! them changes the original's reading of a phone it takes for one:
+//!
+//! - **"BACK" alone makes a phone only of a light shaped like a phone's screen.** 2.0.3 takes a light found where a
+//!   phone may be for a phone when the buttons at the bottom right are a phone's ("SCROLL", "SEND", "OPTIONS",
+//!   "VIEW COMMENTS", "SELECT" with "BACK") or "BACK" alone (a short chat has no "SCROLL"). But "BACK" is in many of
+//!   the game's own pages on an Xbox — a vehicle's card ("SCRAP", "BACK"), the stash ("AMOUNT", "DEPOSIT", "BACK"),
+//!   a vehicle's registration ("REGISTERED", "BACK") — and with a vehicle's card up, the sky and the trees down the
+//!   picture's left side were found as a "screen" (90–94 % of the picture's height, 2.4 times as tall as wide), in 4
+//!   of the case's 23 frames: a phone for 2.0.3, its whole-screen PaddleOCR read on the reading's thread, the message
+//!   bubble's search off and the subtitles' stack held short while it was "up". With "BACK" alone, the light must be
+//!   shaped like a phone's screen: at most `TALLEST` times as tall as wide.
+//! - **A message's notice as narrow as its words.** The game's notice of a message sent at the picture's bottom right
+//!   (the sender's picture and name, "✓✓", the message — "Jason ✓✓ / Package dropped" — and under it a box with the
+//!   one it went to, "→ Brian") is as wide as its words: 0.113 to 0.119 of the picture for a short one, where 2.0.3's
+//!   bubble (chat.rs `find_bubble`) is 0.13 at the least, so it was never found. Its blue-grey on an Xbox's stream
+//!   (its lowest channel ~145, its channels 26 apart for half its pixels) is just outside both of 2.0.3's lights (a
+//!   grey's channels within 25; a tint from 152 up), so with the frames' scene behind it the box was found too empty
+//!   in a quarter of them; and in its first frames the box under it ("→ Brian") is joined to it by its tail, one
+//!   box with both. With the fixes on: `NARROWEST` at the least, a grey's channels within `GREY_SPREAD`, and the box
+//!   under a bubble cut off it (`bubble_alone`).
+//! - **A map pin's card scrolled up under the chat's bar.** 2.0.3 takes a short line under the chat's bar for the bar's
+//!   note ("3 Members", under a group's names), a label the TV doesn't draw: case 03's "Pelican Valley" — the place
+//!   Donnie sent, its pin before it — was dropped, or read as a message where it was a little off the bar's middle.
+//!   Well under the bar's name, with a colourful icon before its words: a card (`pin_under_the_bar`).
+//! - **The chat's picture and name on the TV, its bubbles clear of the dialogue and whole.** 2.0.3's reading of the
+//!   phone whole draws its bubbles alone (its title emptied); its other path, the pieces, has the header's picture.
+//!   Found and cut out here as that path does (`chat_header`), drawn over the bubbles with the chat's name. And the TV
+//!   page's bubbles (web/common.js `forkPhoneMakeWay`) kept above the dialogue's line under them and fitted whole:
+//!   2.0.3's fit, measured by `scrollHeight` on a column set at its bottom, doesn't count what's over its top — a long
+//!   chat's oldest bubbles were cut off unseen, and the column ran over the subtitles below it. Its font made smaller
+//!   down to 2.0.3's own floor, then the oldest bubbles left out.
+
+use super::contain::{self, Part};
+use super::xbox_pages;
+
+/// The most a phone's screen is as tall as wide (its box as found, frame pixels). 2.0.3 says its screen is "1.6–1.7
+/// times as tall as wide" (phone.rs `find_screen_as`, which takes 1.25 at the least, for a tilt or a scroll — a tilt
+/// makes its box wider, never taller). As found in every picture of a phone this copy has (the 20 cases' 93 frames
+/// with a phone, the user's earlier screenshots, the stream at 720p to 1440p and six compressions): 1.46 to 1.73. And
+/// every light shaped otherwise that 2.0.3's search found where there was no phone: 2.07 to 2.59 (a wall beside a
+/// door, the pause menu's side panel, a sign, the sky down the picture's side) — or wider than a screen (1.27, 1.29),
+/// which 2.0.3's own detail check turns down. Half way between the two.
+pub const TALLEST: f64 = 1.9;
+
+/// A light found where a phone may be, shaped like a phone's screen: at most `TALLEST` times as tall as wide.
+pub fn screen_shaped(screen: (u32, u32, u32, u32)) -> bool {
+    screen.2 > 0 && screen.3 as f64 <= screen.2 as f64 * TALLEST
+}
+
+/// 2.0.3's decision that the light found is a phone (`original`: its buttons a phone's, or "BACK" among them), as it is
+/// unless the fixes are on and "BACK" alone made it one of a light not shaped like a phone's screen. Logged when it
+/// turns one down (`phone_refused`, with the measurement log on).
+pub fn is_phone(original: bool, buttons: &[((u32, u32, u32, u32), String)], screen: (u32, u32, u32, u32)) -> bool {
+    if !original || !xbox_pages::fixes() {
+        return original;
+    }
+    contain::run(Part::Phone, || original, || {
+        if crate::phone::phone_buttons(buttons) || screen_shaped(screen) {
+            return true;
+        }
+        super::linelog::emit(
+            "phone_refused",
+            serde_json::json!({
+                "why": "back_alone_not_a_screen",
+                "screen": [screen.0, screen.1, screen.2, screen.3],
+                "tall": ((screen.3 as f64 / screen.2.max(1) as f64) * 100.0).round() / 100.0,
+                "buttons": buttons.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>(),
+            }),
+        );
+        false
+    })
+}
+
+/// The narrowest a message's bubble is with the fixes on, in hundredths of the picture's width (2.0.3's: 13): the
+/// notice of a short message sent ("Package dropped": 0.113 to 0.119 on the stream), with room for a shorter one.
+pub const NARROWEST: u32 = 9;
+
+/// The least a bubble narrower than 2.0.3's is tall, in hundredths of the picture's height: two rows, the sender's
+/// picture and name over the message (0.094 on the stream). Not a box with one row in it, as the one under a message
+/// sent with the one it went to ("→ Brian": 0.044 to 0.05 tall, 0.087 wide, its width the name's), 2.0.3's own
+/// shortest bubble (0.05) — half way between the two.
+pub const NARROW_SHORTEST: u32 = 7;
+
+/// How far apart a bubble's grey's channels may be: 2.0.3's own, or with the fixes on, a message sent's blue-grey on
+/// an Xbox's stream. Of its pixels in the case's 16 frames it was found in alone (74,982 light ones): 81.3 % within
+/// 2.0.3's 25, 95.5 % within 26, 98.6 % within 28, 99.0 % within 30. It's see-through: over a scene in colour, its
+/// channels further apart.
+pub const GREY_SPREAD: u8 = 30;
+
+/// A light region found where a message's bubble is (chat.rs `find_bubble`, `bw` × `bh` in a picture `fw` × `fh`)
+/// wide enough for one: as 2.0.3 has it (0.13 of the picture's width), or with the fixes on, narrower down to
+/// `NARROWEST` when it's two rows tall (`NARROW_SHORTEST`).
+pub fn bubble_wide_enough(bw: u32, bh: u32, fw: u32, fh: u32) -> bool {
+    let original = bw * 100 >= fw * 13;
+    if original || !xbox_pages::fixes() {
+        return original;
+    }
+    bw * 100 >= fw * NARROWEST && bh * 100 >= fh * NARROW_SHORTEST
+}
+
+/// How far apart a bubble's grey's channels may be (chat.rs `light`).
+pub fn bubble_grey_spread(original: u8) -> u8 {
+    if xbox_pages::fixes() { GREY_SPREAD } else { original }
+}
+
+/// A light pixel of a bubble, as chat.rs `light` takes one (its levels on the stream and its grey's spread).
+fn bubble_px_light(p: [u8; 3]) -> bool {
+    let (lo, hi) = (*p.iter().min().unwrap(), *p.iter().max().unwrap());
+    let (grey, tinted) = xbox_pages::bubble_light(140, 195);
+    (lo >= grey && hi - lo <= bubble_grey_spread(25)) || (lo >= tinted && hi - lo <= 60)
+}
+
+/// A bubble's box (chat.rs `find_bubble`) without a box under it joined to it: the notice of a message sent has the
+/// one it went to in a box under it ("→ Brian"), joined to it by the bubble's tail in its first frames, one box with
+/// both — and the reading of both, "Package dropped Brian". Cut at the first band of rows across it, a bubble's
+/// height down at the least, where its left edge isn't (the scene between the two: the bubble's own rows have its
+/// light down their left edge, beside its words and picture) and there's little light across, when under that band
+/// there's another light box. The box as it is otherwise (a bubble on its own, a box too short for two), and with the
+/// fixes off.
+pub fn bubble_alone(rgba: &[u8], fw: u32, fh: u32, rect: (u32, u32, u32, u32)) -> (u32, u32, u32, u32) {
+    if !xbox_pages::fixes() {
+        return rect;
+    }
+    contain::run(Part::Phone, || rect, || cut_off_below(rgba, fw, fh, rect).unwrap_or(rect))
+}
+
+fn cut_off_below(rgba: &[u8], fw: u32, fh: u32, rect: (u32, u32, u32, u32)) -> Option<(u32, u32, u32, u32)> {
+    let (x, y, w, h) = rect;
+    // (2.0.3's shortest bubble; a box with two in it is taller than two of them)
+    let shortest = fh * 5 / 100;
+    if w < 20 || h < shortest * 2 || x + w > fw || y + h > fh || rgba.len() < (fw * fh * 4) as usize {
+        return None;
+    }
+    let edge = (w / 10).max(4);
+    let light = |xx: u32, yy: u32| {
+        let i = ((yy * fw + xx) * 4) as usize;
+        bubble_px_light([rgba[i], rgba[i + 1], rgba[i + 2]])
+    };
+    // (a row's light down the box's left edge and across it)
+    let row = |yy: u32| {
+        let left = (x..x + edge).filter(|&xx| light(xx, yy)).count() as f64 / edge as f64;
+        let all = (x..x + w).step_by(2).filter(|&xx| light(xx, yy)).count() as f64 / w.div_ceil(2) as f64;
+        (left, all)
+    };
+    let band = (fh / 360).max(2);
+    let mut run = 0;
+    let mut cut = None;
+    for yy in y + shortest..y + h {
+        let (left, all) = row(yy);
+        if left < 0.2 && all < 0.35 {
+            run += 1;
+            if run >= band {
+                cut = Some(yy + 1 - run);
+                break;
+            }
+        } else {
+            run = 0;
+        }
+    }
+    let cut = cut?;
+    // another light box under the band: rows with light across, 0.03 of the picture's height at the least
+    let below = (cut..y + h).filter(|&yy| row(yy).1 >= 0.35).count() as u32;
+    (below * 100 >= fh * 3).then_some((x, y, w, cut - y))
+}
+
+/// How far under the chat's bar's own line (its name) the first piece scrolled up to the bar is, at the least, for a map
+/// pin's card: in lines' heights (the reading's middle one), middle to middle. The bar's note is just under its name —
+/// "3 Members", 1.1 in the original's own test; "Pelican Valley", the card under Donnie's bar in case 03, 2.45 to 2.56 in
+/// its 23 frames (a social page's count under its name, "392" in case 05, 2.6 to 2.7: told apart by its icon).
+pub const UNDER_THE_BAR: f64 = 1.8;
+
+/// An attachment's icon just before its words: its colour's channels at least this far apart (`Shot::ink` over the
+/// icon's place, as on white). The map pin's teal in case 03: 128 to 146, in all 23 frames; before every other line
+/// read in the 106 frames with a phone (the 20 cases', the earlier pictures'), a bar's, a count's, a message's start:
+/// at most 20 — but a reply's own blue box (135), a social page's orange (138) and a sender's picture, none of them a
+/// line under the bar.
+pub const ICON_SPREAD: i32 = 60;
+
+/// 2.0.3's decision on the first piece under a chat's bar (`phone_read::page`): the bar's note ("3 Members") — a label,
+/// which the TV doesn't draw — unless its words are "Map Pin …". As it is, unless the fixes are on and it's a map pin's
+/// card scrolled up to the bar, its bubble's top under it (case 03: Donnie's "Pelican Valley", the pin before it): well
+/// under the bar's name (`UNDER_THE_BAR`), a place's name (a few words, each starting with a capital or a digit, no
+/// sentence's end), a colourful icon just before its words (`ICON_SPREAD`) that isn't an emoji found there. Then a
+/// card, at any place across the bar: 2.0.3 took it for the bar's note in 14 of the case's 23 frames and, where its
+/// middle was a little further from the name's (1.5 lines' heights), for a message — "Pelican Valley" translated as
+/// words — in the 9 others.
+pub fn pin_under_the_bar(bar: &crate::ocr::TextLine, line: &crate::ocr::TextLine, h: f64, ink: &dyn Fn(&crate::ocr::TextLine) -> String, emojis: &[Option<crate::phone_read::EmojiAt>]) -> bool {
+    if !xbox_pages::fixes() {
+        return false;
+    }
+    contain::run(Part::Phone, || false, || is_pin_under_the_bar(bar, line, h, ink, emojis))
+}
+
+fn is_pin_under_the_bar(bar: &crate::ocr::TextLine, l: &crate::ocr::TextLine, h: f64, ink: &dyn Fn(&crate::ocr::TextLine) -> String, emojis: &[Option<crate::phone_read::EmojiAt>]) -> bool {
+    let mid = |l: &crate::ocr::TextLine| (l.l[1] + l.r[1]) / 2.0;
+    let t = l.t.trim().trim_start_matches(['•', ' ']);
+    let words = t.split_whitespace().count();
+    let a_name = (1..=5).contains(&words) && t.split_whitespace().all(|w| w.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit())) && !t.ends_with(['.', '?', '!', ',', ';', ':', '…']);
+    if !(a_name && h > 0.0 && l.h > 0.0 && mid(l) - mid(bar) >= UNDER_THE_BAR * h) {
+        return false;
+    }
+    // the icon's place: from 1.6 to 0.4 of the line's height before its words, along its slant (the phone tilted)
+    let slant = (l.r[1] - l.l[1]) / (l.r[0] - l.l[0]).max(1.0);
+    let at = |x: f64| [x, l.l[1] + slant * (x - l.l[0])];
+    let (from, to) = (l.l[0] - 1.6 * l.h, l.l[0] - 0.4 * l.h);
+    // (an emoji there: a message's start, not an attachment's icon)
+    let (top, bottom) = (l.l[1].min(l.r[1]) - l.h, l.l[1].max(l.r[1]) + l.h);
+    if emojis.iter().flatten().any(|e| e.x < to && e.x + e.w > from && e.y < bottom && e.y + e.h > top) {
+        return false;
+    }
+    let c = ink(&crate::ocr::TextLine { t: String::new(), l: at(from), r: at(to), h: l.h });
+    let v = |i: usize| i32::from_str_radix(c.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0);
+    let (r, g, b) = (v(1), v(3), v(5));
+    c.len() == 7 && r.max(g).max(b) - r.min(g).min(b) >= ICON_SPREAD
+}
+
+/// The lines read off the phone, kept for `chat_picture` (the reading takes them): on an Xbox with the fixes on only.
+pub fn lines_for_the_picture(lines: &[crate::ocr::TextLine]) -> Vec<crate::ocr::TextLine> {
+    if xbox_pages::fixes() { lines.to_vec() } else { Vec::new() }
+}
+
+/// This copy's part in a phone's reading for the TV, on an Xbox with the fixes on (None else: 2.0.3's own drawing):
+/// `{"header": …}`, the chat's header (`chat_header`) or null — and, there at all, the TV page's bubbles kept clear of
+/// the dialogue's line under them and fitted whole (web/common.js `forkPhoneMakeWay`).
+pub fn tv_phone(f: &crate::frame::FrameData, scr: (u32, u32, u32, u32), shot: &crate::phone_read::Shot, lines: &[crate::ocr::TextLine], title: &str, lang: &str) -> Option<serde_json::Value> {
+    if !xbox_pages::fixes() {
+        return None;
+    }
+    Some(serde_json::json!({ "header": chat_header(f, scr, shot, lines, title, lang) }))
+}
+
+/// The chat's header for the TV — its picture, as the phone's bar shows it at its end (a contact's, a group's), and its
+/// name — when there's a picture: `{"name", "picture"}`, the picture a PNG "data:" URL 56 px tall. 2.0.3's reading of
+/// the phone whole draws neither (its TV draws the bubbles alone, its title emptied), where its other path — the pieces
+/// — has the header's picture (phone.rs `disk_from`, going right from the chat's name, and `part_png`): found and cut
+/// out here as it does, and the name written as 2.0.3 writes the speakers' (and its emptied title's: `speaker::name_in`).
+/// On an Xbox with the fixes on, for a chat (not a social page, "@…").
+pub fn chat_header(f: &crate::frame::FrameData, scr: (u32, u32, u32, u32), shot: &crate::phone_read::Shot, lines: &[crate::ocr::TextLine], title: &str, lang: &str) -> Option<serde_json::Value> {
+    let picture = chat_picture(f, scr, shot, lines, title)?;
+    // (a group's chat is its people's names, each written as the speakers' are — "Moses Watkins, Jason, L…": as
+    // 2.0.3's own phone_page does its title, before emptying it)
+    let name = title
+        .split(',')
+        .map(|n| n.trim())
+        .filter(|n| !n.is_empty())
+        .map(|n| match n.strip_suffix('…') {
+            Some(cut) => format!("{}…", crate::speaker::name_in(lang, cut, None)),
+            None => crate::speaker::name_in(lang, n, None),
+        })
+        .collect::<Vec<_>>()
+        .join(if crate::langs::get(lang).rtl { "، " } else { ", " });
+    Some(serde_json::json!({ "name": name, "picture": picture }))
+}
+
+/// The chat's picture alone (`chat_header`'s): on an Xbox with the fixes on, when there's a round one at the bar's end.
+pub fn chat_picture(f: &crate::frame::FrameData, scr: (u32, u32, u32, u32), shot: &crate::phone_read::Shot, lines: &[crate::ocr::TextLine], title: &str) -> Option<String> {
+    if !xbox_pages::fixes() || lines.is_empty() {
+        return None;
+    }
+    contain::run(Part::Phone, || None, || picture_at_the_bar(f, scr, shot, lines, title))
+}
+
+fn picture_at_the_bar(f: &crate::frame::FrameData, scr: (u32, u32, u32, u32), shot: &crate::phone_read::Shot, lines: &[crate::ocr::TextLine], title: &str) -> Option<String> {
+    use base64::Engine as _;
+    let name = title.trim().trim_end_matches(['…', '.']).trim();
+    if name.is_empty() || name.starts_with('@') {
+        return None;
+    }
+    // the bar's line: the topmost read with the chat's name (its back arrow, a mark, read with it or not)
+    let bar = lines
+        .iter()
+        .filter(|l| l.t.trim().trim_start_matches(['‹', '<', '(', '•', ' ']).starts_with(name))
+        .min_by(|a, b| a.l[1].total_cmp(&b.l[1]))?;
+    // (in the frame's pixels: the name's ends, its letters' height, its slant — a phone held tilted)
+    let (x0, x1) = (shot.frame_x(bar.l[0]), shot.frame_x(bar.r[0]));
+    let (y0, y1) = (shot.frame_y(bar.l[1]), shot.frame_y(bar.r[1]));
+    let lh = shot.frame_y(bar.h) - shot.frame_y(0.0);
+    let end = (scr.0 + scr.2) as f64;
+    if x1 <= x0 + 1.0 || lh < 6.0 || x0 < 0.0 || x1 + lh >= end {
+        return None;
+    }
+    let slant = (y1 - y0) / (x1 - x0);
+    // (the bar's own light, round the name — as the original's measures a header's. What's unlike it is the
+    // picture; not the screen's colour as well, as the original's: that's measured along the screen's left
+    // edge, and with a phone held tilted in a warm room it's the table beside it — a brown as the picture's own)
+    let top = (y0.min(y1) - lh / 2.0).max(0.0);
+    let name_box = (x0 as u32, top as u32, (x1 - x0) as u32, ((y1 - y0).abs() + lh) as u32);
+    if name_box.1.saturating_add(name_box.3) >= f.h {
+        return None;
+    }
+    let bg = crate::phone::look_of(&f.rgba, f.w, f.h, name_box, scr).bg;
+    // (looked for across the bar at the height its picture's middle is: at the bar's end, along the slant —
+    // the name's middle's height there, held tilted, is off it by more than its thin top)
+    let cy = (y0 + y1) / 2.0 + slant * (end - 1.5 * lh - (x0 + x1) / 2.0);
+    if cy < 0.0 || cy >= f.h as f64 {
+        return None;
+    }
+    let (cx, cy, d) = crate::phone::disk_from(&f.rgba, f.w, f.h, x1 as u32, cy as u32, bg, bg, (lh * 1.5) as u32, 1, (end - x1) as i32)?;
+    // (what's unlike the bar in it: all of it, or the face only of a picture as light as the bar round it —
+    // from three fifths of a header picture's size to twice; cut out as the whole picture, round its middle)
+    let (c, cy, r) = (cx as f64, cy as f64, (d as f64).max(lh * PICTURE) / 2.0);
+    if (d as f64) < lh * 0.6 || (d as f64) > lh * 2.0 || c >= end || c - r < x1 + lh / 2.0 {
+        return None;
+    }
+    // (its middle on the screen — the screen's box found is a few pixels short of its edge at times, in a frame
+    // squeezed hard — past the name, and the bar's light on either side of it: not the phone's edge and the
+    // ground past it, held tilted)
+    let band = (lh * 0.2).max(3.0);
+    if !bar_beside(f, (c - r - 2.0 - band, c - r - 2.0), cy, r, bg) || !bar_beside(f, (c + r + 2.0, c + r + 2.0 + band), cy, r, bg) {
+        return None;
+    }
+    let s = (r * 2.0 * 1.15).round() as u32;
+    let png = crate::phone::part_png(&f.rgba, f.w, f.h, (0, 0, 0, 0), ((c - s as f64 / 2.0) as i32, (cy - s as f64 / 2.0) as i32, s, s), 56)?;
+    Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png)))
+}
+
+/// A chat's header picture's size to its name's letters' height (PaddleOCR's line's): measured, Donnie's 30 px to
+/// 23.5, Brian's 28 to 22, Shirley's 29 to 23.
+pub const PICTURE: f64 = 1.27;
+
+/// Whether a band across (`xs`, frame pixels), half a picture tall round `cy`, is the bar's light (`bg`): seven
+/// tenths of it within 40 of it.
+fn bar_beside(f: &crate::frame::FrameData, xs: (f64, f64), cy: f64, r: f64, bg: [u8; 3]) -> bool {
+    let (x0, x1) = (xs.0.max(0.0) as u32, (xs.1.max(0.0) as u32).min(f.w));
+    let (y0, y1) = ((cy - r / 2.0).max(0.0) as u32, ((cy + r / 2.0).max(0.0) as u32).min(f.h));
+    let (mut n, mut like) = (0u32, 0u32);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let i = ((y * f.w + x) * 4) as usize;
+            let Some(p) = f.rgba.get(i..i + 3) else { continue };
+            n += 1;
+            if (0..3).all(|c| (p[c] as i32 - bg[c] as i32).abs() <= 40) {
+                like += 1;
+            }
+        }
+    }
+    n > 0 && like * 10 >= n * 7
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(w: &[&str]) -> Vec<((u32, u32, u32, u32), String)> {
+        w.iter().enumerate().map(|(i, t)| ((1650, 940 + 30 * i as u32, 120, 24), t.to_string())).collect()
+    }
+
+    #[test]
+    fn fork_back_alone_makes_a_phone_only_of_a_light_shaped_like_a_screen() {
+        // (a phone's screen as found in a chat, a profile, a post: 461 × 702, 403 × 583, 403 × 672, the narrowest
+        // found 1.73; a strip of sky down the picture's side, a wall beside a door, the pause menu's side panel)
+        let phones = [(691, 184, 461, 702), (1114, 216, 403, 583), (1114, 216, 403, 672), (720, 216, 412, 713)];
+        let not = [(23, 54, 407, 995), (474, 119, 252, 540), (540, 551, 197, 497), (31, 36, 415, 1015)];
+        xbox_pages::test_active(Some(true));
+        for s in phones {
+            assert!(screen_shaped(s), "{s:?}");
+            assert!(is_phone(true, &words(&["VIEW BIO", "BACK"]), s), "a profile's buttons, a phone's screen: {s:?}");
+            assert!(is_phone(true, &words(&["BACK"]), s), "a short chat: {s:?}");
+        }
+        for s in not {
+            assert!(!screen_shaped(s), "{s:?}");
+            assert!(!is_phone(true, &words(&["SCRAP", "BACK"]), s), "a vehicle's card over the sky: {s:?}");
+            assert!(!is_phone(true, &words(&["AMOUNT", "DEPOSIT", "BACK"]), s), "the stash: {s:?}");
+            // (a phone's own buttons: 2.0.3's decision, whatever the shape)
+            assert!(is_phone(true, &words(&["SCROLL", "BACK"]), s), "{s:?}");
+            assert!(is_phone(true, &words(&["SELECT", "BACK"]), s), "{s:?}");
+            assert!(is_phone(true, &words(&["OPTIONS", "VIEW COMMENTS", "BACK"]), s), "{s:?}");
+        }
+        // (no phone for 2.0.3: none here either)
+        assert!(!is_phone(false, &words(&["BACK"]), phones[0]));
+        // (the fixes off — not an Xbox, the layer off, or turned off to compare: 2.0.3's decision as it is)
+        xbox_pages::test_active(Some(false));
+        for s in not {
+            assert!(is_phone(true, &words(&["SCRAP", "BACK"]), s));
+        }
+        assert!(!is_phone(false, &words(&["SCROLL"]), phones[0]));
+        xbox_pages::test_active(None);
+        // (a box with no width, which no search returns: not a screen, and no division by nothing)
+        assert!(!screen_shaped((10, 10, 0, 500)));
+    }
+
+    #[test]
+    fn fork_a_strip_of_light_down_the_side_found_by_2_0_3_is_no_phone_with_back_alone() {
+        // 2.0.3's own search on a picture made here: a dark scene, and down its left side a light strip as tall as most
+        // of the picture (the sky and the trees beside a vehicle's card in the case it was seen in), clear of the edges.
+        let (w, h) = (1920u32, 1080u32);
+        let mut f = vec![30u8; (w * h * 4) as usize];
+        let fill = |f: &mut Vec<u8>, x0: u32, y0: u32, x1: u32, y1: u32, c: [u8; 3]| {
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let i = ((y * w + x) * 4) as usize;
+                    f[i..i + 3].copy_from_slice(&c);
+                }
+            }
+        };
+        fill(&mut f, 30, 50, 440, 1040, [215, 214, 210]);
+        let found = crate::phone::find_phone(&f, w, h).expect("2.0.3 finds the strip");
+        assert!(found.3 as f64 > found.2 as f64 * 2.2, "{found:?}");
+        xbox_pages::test_active(Some(true));
+        assert!(!is_phone(true, &words(&["SCRAP", "BACK"]), found));
+        assert!(is_phone(true, &words(&["SCROLL", "BACK"]), found), "a phone's own buttons: as 2.0.3 decides");
+        // a phone's screen in the same scene, 1.55 times as tall as wide: a phone with "BACK" alone, as before
+        let mut p = vec![30u8; (w * h * 4) as usize];
+        fill(&mut p, 690, 185, 1150, 900, [215, 214, 210]);
+        let found = crate::phone::find_phone(&p, w, h).expect("2.0.3 finds the screen");
+        assert!(is_phone(true, &words(&["BACK"]), found), "{found:?}");
+        xbox_pages::test_active(None);
+    }
+
+    /// A 1080p picture made here: a dark scene, and at its bottom right a message's bubble (`bubble`, in `colour`) with
+    /// its sender's picture, name and "✓✓" over its message (thin dark lines, as the stream draws letters), and a box
+    /// under it (`under`, light grey, a name's line in it) joined to it by the bubble's tail at its bottom right.
+    fn notice(bubble: (u32, u32, u32, u32), colour: [u8; 3], under: Option<(u32, u32, u32, u32)>) -> Vec<u8> {
+        let fw = 1920u32;
+        let mut f = vec![40u8; (fw * 1080 * 4) as usize];
+        let fill = |f: &mut Vec<u8>, r: (u32, u32, u32, u32), c: [u8; 3]| {
+            for y in r.1..r.1 + r.3 {
+                for x in r.0..r.0 + r.2 {
+                    let i = ((y * fw + x) * 4) as usize;
+                    f[i..i + 3].copy_from_slice(&c);
+                }
+            }
+        };
+        let (x, y, w, h) = bubble;
+        fill(&mut f, bubble, colour);
+        fill(&mut f, (x + 18, y + 12, 30, 30), [170, 110, 90]); // the sender's picture
+        fill(&mut f, (x + 62, y + 24, 64, 3), [45, 48, 60]); // the name
+        fill(&mut f, (x + w - 44, y + 26, 24, 3), [95, 100, 115]); // "✓✓"
+        fill(&mut f, (x + 20, y + 64, w - 46, 3), [45, 48, 60]); // the message
+        fill(&mut f, (x + 20, y + 76, w - 60, 3), [45, 48, 60]);
+        if let Some(u) = under {
+            fill(&mut f, (x + w - 20, y + h, 14, u.1 - (y + h)), colour); // the tail
+            fill(&mut f, u, [185, 185, 188]);
+            fill(&mut f, (u.0 + 50, u.1 + 22, 64, 3), [45, 48, 60]);
+        }
+        f
+    }
+
+    #[test]
+    fn fork_a_message_sent_as_narrow_as_its_words_is_a_bubble() {
+        // "Jason ✓✓ / Package dropped" as the stream shows it: 0.116 of the picture wide (2.0.3: 0.13 at the least), its
+        // blue-grey's channels 26 apart (2.0.3's grey: within 25)
+        let (fw, fh) = (1920u32, 1080u32);
+        let sent = notice((1662, 894, 222, 102), [147, 155, 173], None);
+        xbox_pages::test_active(Some(true));
+        assert_eq!(crate::chat::find_bubble(&sent, fw, fh), Some((1662, 894, 222, 102)));
+        // (not an Xbox, the layer off, or the fixes off: 2.0.3's search as it is — nothing found)
+        xbox_pages::test_active(Some(false));
+        assert_eq!(crate::chat::find_bubble(&sent, fw, fh), None);
+        // the box under a message sent on its own ("→ Brian": one row, 0.087 wide): no bubble
+        let mut alone = vec![40u8; (fw * fh * 4) as usize];
+        for y in 1004..1054u32 {
+            for x in 1716..1884u32 {
+                let i = ((y * fw + x) * 4) as usize;
+                alone[i..i + 3].copy_from_slice(&[185, 185, 188]);
+            }
+        }
+        for x in 1766..1830u32 {
+            let i = ((1026 * fw + x) * 4) as usize;
+            alone[i..i + 3].copy_from_slice(&[45, 48, 60]);
+        }
+        xbox_pages::test_active(Some(true));
+        assert_eq!(crate::chat::find_bubble(&alone, fw, fh), None);
+        // a bubble 2.0.3 finds, as it finds it
+        let wide = notice((1494, 924, 390, 132), [190, 190, 194], None);
+        for on in [true, false] {
+            xbox_pages::test_active(Some(on));
+            assert_eq!(crate::chat::find_bubble(&wide, fw, fh), Some((1494, 924, 390, 132)), "fixes {on}");
+        }
+        xbox_pages::test_active(None);
+    }
+
+    #[test]
+    fn fork_the_box_under_a_message_sent_is_cut_off_its_bubble() {
+        let (fw, fh) = (1920u32, 1080u32);
+        // the notice in its first frames: the box under it ("→ Brian") joined to it by its tail, one box with both
+        let sent = notice((1662, 894, 222, 102), [147, 155, 173], Some((1716, 1004, 168, 50)));
+        xbox_pages::test_active(Some(true));
+        assert_eq!(crate::chat::find_bubble(&sent, fw, fh), Some((1662, 894, 222, 102)));
+        // a bubble in 2.0.3's grey with a box under it: 2.0.3 takes both for its box; with the fixes on, the bubble alone
+        let grey = notice((1614, 894, 270, 102), [180, 180, 184], Some((1716, 1004, 168, 50)));
+        xbox_pages::test_active(Some(false));
+        assert_eq!(crate::chat::find_bubble(&grey, fw, fh), Some((1614, 894, 270, 162)));
+        xbox_pages::test_active(Some(true));
+        assert_eq!(crate::chat::find_bubble(&grey, fw, fh), Some((1614, 894, 270, 102)));
+        // a tall bubble with a picture across it, its own light down its left edge beside it: as it is
+        let mut photo = notice((1494, 800, 390, 220), [190, 190, 194], None);
+        for y in 850..900u32 {
+            for x in 1530..1830u32 {
+                let i = ((y * fw + x) * 4) as usize;
+                photo[i..i + 3].copy_from_slice(&[60, 80, 50]);
+            }
+        }
+        let as_found = {
+            xbox_pages::test_active(Some(false));
+            crate::chat::find_bubble(&photo, fw, fh)
+        };
+        assert!(as_found.is_some_and(|r| r.3 == 222), "{as_found:?}");
+        xbox_pages::test_active(Some(true));
+        assert_eq!(crate::chat::find_bubble(&photo, fw, fh), as_found);
+        // (a box that isn't in the picture, or too short for two: as it is)
+        assert_eq!(bubble_alone(&photo, fw, fh, (1900, 1000, 100, 200)), (1900, 1000, 100, 200));
+        assert_eq!(bubble_alone(&photo, fw, fh, (1662, 894, 222, 102)), (1662, 894, 222, 102));
+        xbox_pages::test_active(None);
+    }
+
+    #[test]
+    fn fork_a_map_pins_card_under_the_chats_bar_is_a_card() {
+        use crate::ocr::TextLine as Line;
+        use crate::phone_read::{page, EmojiAt};
+        let line = |t: &str, l: [f64; 2], r: [f64; 2], h: f64| Line { t: t.into(), l, r, h };
+        // case 03's lines as PaddleOCR read them (the picture's pixels, twice the frame's): Donnie's bar, the place he
+        // sent under it, its pin before it, and his messages
+        let bar = line("Donnie", [657.0, 435.0], [789.0, 443.0], 46.0);
+        let at = |x: f64| line("Pelican Valley", [x, 547.0], [x + 244.0, 564.0], 48.0);
+        // (the pin's teal over its place, `Shot::ink` as measured there; white or grey elsewhere)
+        let pin = |l: &Line| if l.t.is_empty() && l.l[0] > 450.0 && l.r[0] < 520.0 { "#41afd1".to_string() } else { "#fcfcfc".to_string() };
+        let plain = |_: &Line| "#fcfcfc".to_string();
+        xbox_pages::test_active(Some(true));
+        assert!(pin_under_the_bar(&bar, &at(532.0), 47.0, &pin, &[]));
+        // not without its icon (a social page's count under its name, "392"), nor an emoji's place, nor just under the
+        // bar's name (its note, "3 Members"), nor a sentence, nor words that aren't a place's name
+        assert!(!pin_under_the_bar(&bar, &at(532.0), 47.0, &plain, &[]));
+        let emoji = EmojiAt { x: 470.0, y: 530.0, w: 40.0, h: 40.0, img: String::new(), ch: None };
+        assert!(!pin_under_the_bar(&bar, &at(532.0), 47.0, &pin, &[Some(emoji)]));
+        let note = line("3 Members", [600.0, 487.0], [760.0, 490.0], 44.0);
+        let pin_near = |l: &Line| if l.t.is_empty() && l.l[0] > 520.0 && l.r[0] < 590.0 { "#41afd1".to_string() } else { "#fcfcfc".to_string() };
+        assert!(!pin_under_the_bar(&bar, &note, 47.0, &pin_near, &[]));
+        let pin_at = |x: f64| move |l: &Line| if l.t.is_empty() && l.l[0] > x - 80.0 && l.r[0] < x { "#41afd1".to_string() } else { "#fcfcfc".to_string() };
+        assert!(!pin_under_the_bar(&bar, &line("See you there.", [532.0, 547.0], [800.0, 560.0], 48.0), 47.0, &pin_at(532.0), &[]));
+        assert!(!pin_under_the_bar(&bar, &line("on my way", [532.0, 547.0], [760.0, 560.0], 48.0), 47.0, &pin_at(532.0), &[]));
+        // the fixes off: 2.0.3's own
+        xbox_pages::test_active(Some(false));
+        assert!(!pin_under_the_bar(&bar, &at(532.0), 47.0, &pin, &[]));
+
+        // the whole page, as 2.0.3 reads it: the card centred under the bar (14 of the case's frames) and a little off its
+        // middle (the 9 others) — a label and a message for 2.0.3, a card with the fixes on
+        let read = |x: f64| {
+            let lines = vec![
+                bar.clone(),
+                at(x),
+                line("Good work covering with Brian", [406.0, 702.0], [927.0, 740.0], 46.0),
+                line("b4. Were in this 2gether", [397.0, 751.0], [806.0, 782.0], 45.0),
+                line("I mean. That shit was wild", [350.0, 1019.0], [789.0, 1060.0], 44.0),
+                line("huh????", [342.0, 1069.0], [495.0, 1083.0], 47.0),
+            ];
+            let pin = move |l: &Line| if l.t.is_empty() && l.l[0] > x - 80.0 && l.r[0] < x { "#41afd1".to_string() } else { "#5a595e".to_string() };
+            let (title, items) = page(lines, (184.0, 1108.0), 1900.0, &|_| 5.0, &pin, &|_| false, &|_, _| (Vec::new(), Vec::new()));
+            (title, items.into_iter().map(|i| (i.k, i.en)).collect::<Vec<_>>())
+        };
+        let first = |x: f64| read(x).1[0].clone();
+        xbox_pages::test_active(Some(false));
+        assert_eq!(read(545.0).0, "Donnie");
+        assert_eq!(first(545.0), ("label", "Pelican Valley".to_string()));
+        assert_eq!(first(520.0).0, "msg");
+        xbox_pages::test_active(Some(true));
+        assert_eq!(first(545.0), ("card", "Pelican Valley".to_string()));
+        assert_eq!(first(520.0), ("card", "Pelican Valley".to_string()));
+        // (the rest as 2.0.3 reads it)
+        xbox_pages::test_active(Some(false));
+        let off = read(545.0).1;
+        xbox_pages::test_active(Some(true));
+        assert_eq!(read(545.0).1[1..], off[1..]);
+        xbox_pages::test_active(None);
+    }
+
+    /// The chat's header for the TV: its picture found at the bar's end going right from the name — along the bar's
+    /// slant, a phone held tilted — and cut out round its middle, the name written as the speakers' are; none with no
+    /// picture there, on a social page, or with the fixes off.
+    #[test]
+    fn fork_the_chats_picture_at_its_bars_end() {
+        use crate::frame::FrameData;
+        use crate::ocr::TextLine as Line;
+        // a 1920 × 1080 frame: dark round a phone's light screen (700 to 1160 across, 200 to 900 down), its bar a grey
+        // to 262 down (lower to the right by `slant` a pixel), and a contact's picture at the bar's end (a brown disk 30
+        // px across, its name's letters 24 px tall — as case 03's: Donnie's 30 to 23.5)
+        let (fw, fh, scr) = (1920u32, 1080u32, (700u32, 200u32, 460u32, 700u32));
+        let frame = |picture: bool, slant: f64| {
+            let (cx, cy) = (1125.0, 231.0 + slant * (1125.0 - 930.0));
+            let mut rgba = vec![0u8; (fw * fh * 4) as usize];
+            for y in 0..fh {
+                for x in 0..fw {
+                    let (xf, yf) = (x as f64, y as f64);
+                    let c: [u8; 3] = if picture && (xf - cx).powi(2) + (yf - cy).powi(2) <= 15.0f64.powi(2) {
+                        [110, 70, 40]
+                    } else if (700..1160).contains(&x) && (200..900).contains(&y) {
+                        if yf < 262.0 + slant * (xf - 700.0) { [200, 200, 205] } else { [235, 235, 240] }
+                    } else {
+                        [20, 18, 16]
+                    };
+                    let i = ((y * fw + x) * 4) as usize;
+                    rgba[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+                }
+            }
+            FrameData { w: fw, h: fh, rgba, seq: 0 }
+        };
+        // the bar's name as PaddleOCR reads it, in the picture read's pixels (from 880 to 980 across, its middle 231 down
+        // and lower to the right as the bar)
+        let name_line = |shot: &crate::phone_read::Shot, t: &str, slant: f64| {
+            let (x0, y0) = (shot.frame_x(0.0), shot.frame_y(0.0));
+            let k = 1.0 / (shot.frame_x(1.0) - x0);
+            let at = |x: f64, y: f64| [(x - x0) * k, (y - y0) * k];
+            Line { t: t.into(), l: at(880.0, 231.0), r: at(980.0, 231.0 + slant * 100.0), h: 24.0 * k }
+        };
+        let header = |picture: bool, slant: f64, title: &str| {
+            let f = frame(picture, slant);
+            let shot = crate::phone_read::shot(&f, scr).unwrap();
+            let lines = lines_for_the_picture(&[name_line(&shot, title, slant)]);
+            chat_header(&f, scr, &shot, &lines, title, "ar")
+        };
+        xbox_pages::test_active(Some(true));
+        for slant in [0.0, 0.1] {
+            let h = header(true, slant, "Donnie").unwrap_or_else(|| panic!("no picture at a slant of {slant}"));
+            assert_eq!(h["name"], crate::speaker::name_in("ar", "Donnie", None));
+            // (the picture in its middle, the bar's grey at its corners: cut out round it)
+            let url = h["picture"].as_str().unwrap();
+            let png = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, url.strip_prefix("data:image/png;base64,").unwrap()).unwrap();
+            let img = image::load_from_memory(&png).unwrap().to_rgb8();
+            assert_eq!(img.height(), 56);
+            let (m, corner) = (img.get_pixel(img.width() / 2, 28).0, img.get_pixel(1, 1).0);
+            assert!(m[0] < 140 && m[2] < 80, "the picture's middle at a slant of {slant}: {m:?}");
+            assert!(corner.iter().all(|&c| c > 180), "the bar at its corner at a slant of {slant}: {corner:?}");
+        }
+        // (a phone held tilted: looked for across the bar at its name's middle's height, the picture would be missed —
+        // that's under the picture's middle by more than its half here)
+        assert!(0.1 * (1125.0 - 930.0) > 15.0);
+        // none: with no picture there, on a social page (its name "@…"), the name not read, or with the fixes off
+        assert!(header(false, 0.0, "Donnie").is_none());
+        assert!(header(true, 0.0, "@ShirleyBaker").is_none());
+        let f = frame(true, 0.0);
+        let shot = crate::phone_read::shot(&f, scr).unwrap();
+        assert!(chat_header(&f, scr, &shot, &[name_line(&shot, "Pelican Valley", 0.0)], "Donnie", "ar").is_none());
+        // (the bar's light beside the picture, not the ground past the phone)
+        assert!(bar_beside(&f, (1095.0, 1100.0), 231.0, 15.0, [200, 200, 205]));
+        assert!(!bar_beside(&f, (1165.0, 1170.0), 231.0, 15.0, [200, 200, 205]));
+        xbox_pages::test_active(Some(false));
+        assert!(lines_for_the_picture(&[name_line(&shot, "Donnie", 0.0)]).is_empty());
+        assert!(chat_header(&f, scr, &shot, &[name_line(&shot, "Donnie", 0.0)], "Donnie", "ar").is_none());
+        xbox_pages::test_active(None);
+    }
+}

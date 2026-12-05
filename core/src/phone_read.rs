@@ -786,7 +786,8 @@ pub fn page(mut lines: Vec<Line>, col: (f64, f64), bottom: f64, tint: &dyn Fn(&L
         title = if cut(&name) { format!("{}…", name.trim_end_matches(['.', '…'])) } else { name };
         // (the lines under it: in its paragraph, or the next one — split off where they start elsewhere than the title)
         let q = if paras[0].is_empty() && paras.len() > 1 { 1 } else { 0 };
-        while paras[q].first().is_some_and(|l| words(&l.t) <= 3 && open_end(&l.t) && (middle(l) - middle(&bar)).abs() < 1.5 * h) {
+        while paras[q].first().is_some_and(|l| (words(&l.t) <= 3 && open_end(&l.t) && (middle(l) - middle(&bar)).abs() < 1.5 * h) || crate::fork::phone_fix::pin_under_the_bar(&bar, l, h, ink, &emojis)) { // fork: (or, on an Xbox, a map pin's card scrolled up under the bar, wherever across it: fork/phone_fix.rs)
+            let fork_pin = crate::fork::phone_fix::pin_under_the_bar(&bar, &paras[q][0], h, ink, &emojis); // fork: (fork/phone_fix.rs)
             let t = paras[q].remove(0).t.trim().to_string();
             // (a map pin's card scrolled up under the bar — "Map Pin Unavailable": a card, not the bar's note)
             let pin = bare(&t);
@@ -795,7 +796,7 @@ pub fn page(mut lines: Vec<Line>, col: (f64, f64), bottom: f64, tint: &dyn Fn(&L
                 items.push(Item { k: "note", from: String::new(), color: String::new(), en: t.trim_start_matches(['•', '@', '&', ' ']).to_string(), emojis: Vec::new(), top: 0.0, left: 0.0 });
                 continue;
             }
-            items.push(if pin.starts_with("Map Pin") { Item { k: "card", from: String::new(), color: String::new(), en: pin, emojis: Vec::new(), top: 0.0, left: 0.0 } } else { Item { k: "label", from: String::new(), color: String::new(), en: t, emojis: Vec::new(), top: 0.0, left: 0.0 } });
+            items.push(if pin.starts_with("Map Pin") || fork_pin { Item { k: "card", from: String::new(), color: String::new(), en: pin, emojis: Vec::new(), top: 0.0, left: 0.0 } } else { Item { k: "label", from: String::new(), color: String::new(), en: t, emojis: Vec::new(), top: 0.0, left: 0.0 } }); // fork: (`|| fork_pin`: a map pin's card, fork/phone_fix.rs)
         }
     }
     // (a line cut by the bar at the screen's top, or by its bottom edge: half of it is there, read as letters that
