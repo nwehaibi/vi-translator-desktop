@@ -119,7 +119,7 @@ pub fn route(req: &Request, s: TcpStream, cfg: &Mutex<Config>, live: &Live, serv
         }
         // fork: the TV page drew a state (measurement log, while it's on)
         "/tv/drawn" => {
-            crate::fork::tv_timing::drawn_said(param(query, "t"), param(query, "h"), param(query, "draw"), param(query, "js"), param(query, "error"));
+            crate::fork::tv_timing::drawn_said(param(query, "t"), param(query, "h"), param(query, "draw"), param(query, "js"), param(query, "error"), param(query, "phone"));
             respond(s, "200 OK", "text/plain", b"ok")
         }
         // the TV disconnected itself: its key is forgotten

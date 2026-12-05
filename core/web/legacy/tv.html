@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 725d21571c1dc411253adfc87cc440b5dd1646c9b547ccad0589532818ed91d1): don't edit by hand -->
+<!-- Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 755563b04f38777a25dac3a8d4aeaaefef4853eb38e0251d72545e3f3a42081d): don't edit by hand -->
 <html lang="ar">
   <head>
     <meta charset="utf-8" />
@@ -161,7 +161,7 @@ function poll() {
 }
 function _poll() {
   _poll = _asyncToGenerator(_regenerator().m(function _callee() {
-    var wait, forkDrawing, r, arrived, next, restarted, forkT0, forkJs, drawn, _t;
+    var wait, forkDrawing, r, arrived, next, restarted, forkT0, forkJs, drawn, forkFit, forkPhone, _t;
     return _regenerator().w(function (_context) {
       while (1) switch (_context.p = _context.n) {
         case 0:
@@ -190,16 +190,23 @@ function _poll() {
           state = next;
           if (r.headers.get("X-Ack") === "1") forkDrawing = version;
           forkT0 = performance.now();
+          window.forkPhoneFit = null;
           AS.setLang(state.lang);
           draw();
           forkDrawing = null;
           forkJs = Math.round(performance.now() - forkT0);
           if (r.headers.get("X-Ack") === "1") {
             drawn = version;
+            forkFit = window.forkPhoneFit;
+            forkPhone = forkFit ? "&phone=".concat([forkFit.fs, forkFit.first, forkFit.clear].map(function (v) {
+              return v.toFixed(1);
+            }).concat([forkFit.tall, forkFit.wide].map(function (v) {
+              return v.toFixed(2);
+            })).join(",")) : "";
             requestAnimationFrame(function () {
               return requestAnimationFrame(function () {
                 var ms = Math.round(performance.now() - arrived);
-                fetch("tv/drawn?t=".concat(encodeURIComponent(key), "&h=").concat(encodeURIComponent(drawn), "&draw=").concat(ms, "&js=").concat(forkJs), {
+                fetch("tv/drawn?t=".concat(encodeURIComponent(key), "&h=").concat(encodeURIComponent(drawn), "&draw=").concat(ms, "&js=").concat(forkJs).concat(forkPhone), {
                   cache: "no-store"
                 }).catch(function () {});
               });

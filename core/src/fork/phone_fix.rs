@@ -28,13 +28,14 @@
 //!   note ("3 Members", under a group's names), a label the TV doesn't draw: case 03's "Pelican Valley" — the place
 //!   Donnie sent, its pin before it — was dropped, or read as a message where it was a little off the bar's middle.
 //!   Well under the bar's name, with a colourful icon before its words: a card (`pin_under_the_bar`).
-//! - **The chat's picture and name on the TV, its bubbles clear of the dialogue and whole.** 2.0.3's reading of the
+//! - **The chat's name and picture on the TV, its bubbles clear of the dialogue and whole.** 2.0.3's reading of the
 //!   phone whole draws its bubbles alone (its title emptied); its other path, the pieces, has the header's picture.
-//!   Found and cut out here as that path does (`chat_header`), drawn over the bubbles with the chat's name. And the TV
-//!   page's bubbles (web/common.js `forkPhoneMakeWay`) kept above the dialogue's line under them and fitted whole:
-//!   2.0.3's fit, measured by `scrollHeight` on a column set at its bottom, doesn't count what's over its top — a long
-//!   chat's oldest bubbles were cut off unseen, and the column ran over the subtitles below it. Its font made smaller
-//!   down to 2.0.3's own floor, then the oldest bubbles left out.
+//!   Found and cut out here as that path does (`chat_header`), drawn over the bubbles with the chat's name — the name
+//!   alone where there's no picture to be found. And the TV page's bubbles (web/common.js `forkPhoneMakeWay`) kept
+//!   above the dialogue's line under them and fitted whole: 2.0.3's fit, measured by `scrollHeight` on a column set at
+//!   its bottom, doesn't count what's over its top — a long chat's oldest bubbles were cut off unseen, and the column
+//!   ran over the subtitles below it. None of the phone's messages is left out: its letters smaller down to a size
+//!   that stays clear, then the column taller and wider, and only then smaller still.
 
 use super::contain::{self, Part};
 use super::xbox_pages;
@@ -286,14 +287,23 @@ pub fn tv_phone(f: &crate::frame::FrameData, scr: (u32, u32, u32, u32), shot: &c
     Some(serde_json::json!({ "header": chat_header(f, scr, shot, lines, title, lang) }))
 }
 
-/// The chat's header for the TV — its picture, as the phone's bar shows it at its end (a contact's, a group's), and its
-/// name — when there's a picture: `{"name", "picture"}`, the picture a PNG "data:" URL 56 px tall. 2.0.3's reading of
-/// the phone whole draws neither (its TV draws the bubbles alone, its title emptied), where its other path — the pieces
-/// — has the header's picture (phone.rs `disk_from`, going right from the chat's name, and `part_png`): found and cut
-/// out here as it does, and the name written as 2.0.3 writes the speakers' (and its emptied title's: `speaker::name_in`).
-/// On an Xbox with the fixes on, for a chat (not a social page, "@…").
+/// The chat's header for the TV — its name, and its picture as the phone's bar shows it at its end (a contact's, a
+/// group's) when there's one: `{"name", "picture"}`, the picture a PNG "data:" URL 56 px tall or null. 2.0.3's reading
+/// of the phone whole draws neither (its TV draws the bubbles alone, its title emptied), where its other path — the
+/// pieces — has the header's picture (phone.rs `disk_from`, going right from the chat's name, and `part_png`): found
+/// and cut out here as it does, and the name written as 2.0.3 writes the speakers' (and its emptied title's:
+/// `speaker::name_in`). On an Xbox with the fixes on, for a chat: a name in the bar (2.0.3's reading's title: a few
+/// words, no sentence's end — phone_read.rs `page`), not a social page's ("@…"). The name with no picture too: one
+/// not found (a picture as light as the bar, a chat with none) is no reason to leave out who the chat is with.
 pub fn chat_header(f: &crate::frame::FrameData, scr: (u32, u32, u32, u32), shot: &crate::phone_read::Shot, lines: &[crate::ocr::TextLine], title: &str, lang: &str) -> Option<serde_json::Value> {
-    let picture = chat_picture(f, scr, shot, lines, title)?;
+    if !xbox_pages::fixes() {
+        return None;
+    }
+    let bare = title.trim().trim_end_matches(['…', '.']).trim();
+    if bare.is_empty() || bare.starts_with('@') {
+        return None;
+    }
+    let picture = chat_picture(f, scr, shot, lines, title);
     // (a group's chat is its people's names, each written as the speakers' are — "Moses Watkins, Jason, L…": as
     // 2.0.3's own phone_page does its title, before emptying it)
     let name = title
@@ -736,12 +746,22 @@ mod tests {
         // (a phone held tilted: looked for across the bar at its name's middle's height, the picture would be missed —
         // that's under the picture's middle by more than its half here)
         assert!(0.1 * (1125.0 - 930.0) > 15.0);
-        // none: with no picture there, on a social page (its name "@…"), the name not read, or with the fixes off
-        assert!(header(false, 0.0, "Donnie").is_none());
-        assert!(header(true, 0.0, "@ShirleyBaker").is_none());
+        // the name alone: no picture there, or the bar's name not among the lines read (none found where to look)
+        let alone = header(false, 0.0, "Donnie").expect("the chat's name with no picture");
+        assert_eq!(alone["name"], crate::speaker::name_in("ar", "Donnie", None));
+        assert!(alone["picture"].is_null());
         let f = frame(true, 0.0);
         let shot = crate::phone_read::shot(&f, scr).unwrap();
-        assert!(chat_header(&f, scr, &shot, &[name_line(&shot, "Pelican Valley", 0.0)], "Donnie", "ar").is_none());
+        let unread = chat_header(&f, scr, &shot, &[name_line(&shot, "Pelican Valley", 0.0)], "Donnie", "ar").expect("the chat's name");
+        assert!(unread["picture"].is_null());
+        // (a group's names, each written as the speakers' are, one cut short as the bar does)
+        let group = chat_header(&f, scr, &shot, &[], "Moses Watkins, Jason, L…", "ar").expect("a group's names");
+        assert!(group["picture"].is_null());
+        assert_eq!(group["name"], format!("{}، {}، {}…", crate::speaker::name_in("ar", "Moses Watkins", None), crate::speaker::name_in("ar", "Jason", None), crate::speaker::name_in("ar", "L", None)));
+        // none: a social page (its name "@…"), no name in the bar, or with the fixes off
+        assert!(header(true, 0.0, "@ShirleyBaker").is_none());
+        assert!(chat_header(&f, scr, &shot, &[], "", "ar").is_none());
+        assert!(chat_header(&f, scr, &shot, &[], " … ", "ar").is_none());
         // (the bar's light beside the picture, not the ground past the phone)
         assert!(bar_beside(&f, (1095.0, 1100.0), 231.0, 15.0, [200, 200, 205]));
         assert!(!bar_beside(&f, (1165.0, 1170.0), 231.0, 15.0, [200, 200, 205]));

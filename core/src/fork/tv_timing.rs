@@ -134,8 +134,11 @@ pub fn drawn(token: &str, version: &str, draw_ms: u64) {
 /// What the TV page said back about state `version` (the query of its `/tv/drawn`): drawn, `draw` ms after it arrived
 /// and `js` ms of it in the drawing itself (2.0.3 diagnostics); or `error`, a fault while drawing it — the page then
 /// clears and asks again a second later, as it does when the app is gone (`tv_draw_error`: a state sent and never
-/// drawn, and why).
-pub fn drawn_said(token: &str, version: &str, draw: &str, js: &str, error: &str) {
+/// drawn, and why). And `phone`, with a phone's bubbles drawn (this copy's fitting, web/common.js `forkPhoneMakeWay`):
+/// "fs,first,clear,tall,wide" — their letters' size in the page's pixels, 2.0.3's first one, the smallest still clear;
+/// the column's height and width to as 2.0.3 put it (`tv_phone_fit`, `under_clear` when the letters went smaller than
+/// clear: all the phone's messages are in, whatever their size).
+pub fn drawn_said(token: &str, version: &str, draw: &str, js: &str, error: &str, phone: &str) {
     if !linelog::on() {
         return;
     }
@@ -149,6 +152,21 @@ pub fn drawn_said(token: &str, version: &str, draw: &str, js: &str, error: &str)
     if !js.is_empty() {
         linelog::emit("tv_draw_js", json!({ "tv": tv_tag(token), "version": version, "js_ms": number(js) }));
     }
+    if let Some(fit) = phone_fit(phone) {
+        let mut e = json!({ "tv": tv_tag(token), "version": version });
+        for (k, v) in ["fs", "first", "clear", "tall", "wide"].into_iter().zip(fit) {
+            e[k] = json!(v);
+        }
+        e["under_clear"] = json!(fit[0] < fit[2] - 0.05);
+        linelog::emit("tv_phone_fit", e);
+    }
+}
+
+/// The TV page's "fs,first,clear,tall,wide" (`drawn_said`): five numbers, none less than nothing, or none of it.
+fn phone_fit(v: &str) -> Option<[f64; 5]> {
+    let n: Vec<f64> = decoded(v).split(',').map(|x| x.trim().parse::<f64>()).collect::<Result<_, _>>().ok()?;
+    let fit: [f64; 5] = n.try_into().ok()?;
+    fit.iter().all(|x| x.is_finite() && *x >= 0.0).then_some(fit)
 }
 
 /// A query value as the page encoded it (encodeURIComponent): its %XX bytes as they were (UTF-8).
@@ -208,8 +226,12 @@ mod tests {
         linelog::set_collector(Some(collected.clone()));
         // a state sent (its size said), drawn with its drawing's own time, another that failed to draw
         for_tv("fork-key-diag", || sent_with("fork-key-diag", "v1", serde_json::Map::new(), false, Some(4321)));
-        drawn_said("fork-key-diag", "v1", "35", "12", "");
-        drawn_said("fork-key-diag", "v2", "", "", "TypeError%3A%20x%20is%20undefined");
+        drawn_said("fork-key-diag", "v1", "35", "12", "", "");
+        drawn_said("fork-key-diag", "v2", "", "", "TypeError%3A%20x%20is%20undefined", "");
+        // a phone's bubbles drawn: fitted at 2.0.3's first size; and a long chat, its letters smaller than clear
+        drawn_said("fork-key-diag", "v3", "30", "9", "", "26.8,26.8,22.2,1.00,1.00");
+        drawn_said("fork-key-diag", "v4", "31", "10", "", "18.5%2C26.8%2C22.2%2C1.10%2C1.60");
+        drawn_said("fork-key-diag", "v5", "32", "11", "", "26.8,x,22.2,1,1");
         // the TV's next request long after its last answer: a gap
         LAST_ANSWER.lock().unwrap().iter_mut().filter(|(t, _)| *t == tv_tag("fork-key-diag")).for_each(|(_, at)| *at -= TV_GAP_MS + 500);
         for_tv("fork-key-diag", || ());
@@ -223,6 +245,11 @@ mod tests {
         let js = v.iter().find(|e| e["ev"] == "tv_draw_js").expect("the drawing's own time");
         assert_eq!((js["version"].as_str(), js["js_ms"].as_u64()), (Some("v1"), Some(12)));
         assert!(v.iter().any(|e| e["ev"] == "tv_drawn" && e["version"] == "v1" && e["draw_ms"] == 35));
+        let fits: Vec<&Value> = v.iter().filter(|e| e["ev"] == "tv_phone_fit").collect();
+        assert_eq!(fits.len(), 2, "not a fit, none: {fits:?}");
+        assert_eq!((fits[0]["version"].as_str(), fits[0]["fs"].as_f64(), fits[0]["under_clear"].as_bool()), (Some("v3"), Some(26.8), Some(false)));
+        assert_eq!((fits[1]["fs"].as_f64(), fits[1]["clear"].as_f64(), fits[1]["wide"].as_f64(), fits[1]["under_clear"].as_bool()), (Some(18.5), Some(22.2), Some(1.6), Some(true)));
+        assert!(phone_fit("1,2,3,4").is_none() && phone_fit("1,2,3,4,-5").is_none() && phone_fit("").is_none());
         let err = v.iter().find(|e| e["ev"] == "tv_draw_error").expect("the fault");
         assert_eq!((err["tv"].as_str(), err["version"].as_str(), err["error"].as_str()), (Some(tag.as_str()), Some("v2"), Some("TypeError: x is undefined")));
         let gaps: Vec<&Value> = v.iter().filter(|e| e["ev"] == "tv_gap").collect();

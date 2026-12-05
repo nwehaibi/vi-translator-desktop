@@ -121,6 +121,7 @@
             state = next;
             if (r.headers.get("X-Ack") === "1") forkDrawing = version; // fork: (measurement log)
             const forkT0 = performance.now(); // fork: (measurement log: the drawing's own time)
+            window.forkPhoneFit = null; // fork: (measurement log: how a phone's bubbles were fitted, if one is drawn — web/common.js forkPhoneMakeWay)
             AS.setLang(state.lang);
             draw();
             forkDrawing = null; // fork: (drawn)
@@ -129,9 +130,11 @@
             // frames after drawing), with how long that took here since the answer arrived, and the drawing itself
             if (r.headers.get("X-Ack") === "1") {
               const drawn = version;
+              const forkFit = window.forkPhoneFit; // fork: (the phone's bubbles: their letters' size, 2.0.3's first and the clear one, the column's height and width to as put)
+              const forkPhone = forkFit ? `&phone=${[forkFit.fs, forkFit.first, forkFit.clear].map((v) => v.toFixed(1)).concat([forkFit.tall, forkFit.wide].map((v) => v.toFixed(2))).join(",")}` : ""; // fork
               requestAnimationFrame(() => requestAnimationFrame(() => {
                 const ms = Math.round(performance.now() - arrived);
-                fetch(`tv/drawn?t=${encodeURIComponent(key)}&h=${encodeURIComponent(drawn)}&draw=${ms}&js=${forkJs}`, { cache: "no-store" }).catch(() => {});
+                fetch(`tv/drawn?t=${encodeURIComponent(key)}&h=${encodeURIComponent(drawn)}&draw=${ms}&js=${forkJs}${forkPhone}`, { cache: "no-store" }).catch(() => {}); // fork
               }));
             }
             if (restarted) location.reload();

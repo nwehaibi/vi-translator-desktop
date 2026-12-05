@@ -7,8 +7,9 @@
 //   - with the log off, nothing is said;
 //   - a fault while drawing a state is said (`tv/drawn?…&error=`) before the page clears and asks again, as ever.
 // And (phase 3) a phone held up over the subtitles' line: 2.0.3's own bubbles, and with this copy's part in its reading —
-// the chat's header drawn whole, no bubble meeting the line or cut off, a chat longer than its column drawn whole and
-// no smaller than 2.0.3's smallest, its latest message in.
+// the chat's header drawn whole (its name and picture, or its name alone), no bubble meeting the line or cut off; chats
+// twice and three times as long as their column drawn whole, none left out, their latest message in, twice over in
+// letters still clear; and each phone's fit said back with the state (`phone=` in `tv/drawn`, the log on).
 // At 1920 × 1080 and 1280 × 720. Nothing here comes from the user's sessions: the words are made up. (This copy's own
 // overlays — the prompts, the vehicle's card — come back with their phases, with their checks here.)
 //
@@ -36,7 +37,7 @@ function lines() {
 
 // (phase 3: a phone held up — its bubbles beside it, as 2.0.3 draws them — with the subtitles' line under it; `fork`: this
 // copy's part in its reading, on an Xbox with the fixes on — the chat's header, the bubbles clear of the line and whole;
-// `times`: the messages that many times over, a chat longer than its column)
+// `times`: the messages that many times over, a chat longer than its column; `picture`: the header's, or its name alone)
 const MSGS = [
   ["msg", "مرحبا، هل أنت قادم الليلة؟"],
   ["me", "نعم، سأكون هناك بعد قليل"],
@@ -44,13 +45,13 @@ const MSGS = [
   ["me", "حسنا"],
   ["msg", "لا تتأخر هذه المرة من فضلك، الجميع ينتظرونك منذ وقت طويل"],
 ];
-function phoned(fork, times) {
+function phoned(fork, times, picture = PNG) {
   const s = lines();
   delete s.help;
   const items = [];
   for (let i = 0; i < (times || 1); i++) for (const [k, text] of MSGS) items.push({ k, from: "", color: "", en: "x", text, failed: false, emojis: [], y: 0, x: 0 });
   const read = { title: "", items, tilt: 0, box: [0.36, 0.18, 0.24, 0.65] };
-  if (fork) read.fork = { header: { name: "مايا", picture: PNG } };
+  if (fork) read.fork = { header: { name: "مايا", picture } };
   s.phone = { screen: [0.36, 0.12, 0.24, 0.76], screen_bg: "#e6e6eb", read, wait: false };
   return s;
 }
@@ -161,38 +162,67 @@ async function main() {
         const kids = [...list.children].filter((k) => k.style.display !== "none");
         const meets = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
         const line = [...document.querySelectorAll("#areas .band *")].filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())).map((e) => e.getBoundingClientRect());
-        const tag = list.querySelector("img") && list.querySelector("img").parentElement;
+        const tag = [...list.children].find((k) => k.style.borderRadius === "1.2em");
         return {
           drawn: kids.length,
           left: list.children.length - kids.length,
           cut: kids.filter((k) => { const r = k.getBoundingClientRect(); return r.top < L.top - 1 || r.bottom > L.bottom + 1; }).length,
           meet: kids.filter((k) => line.some((b) => meets(k.getBoundingClientRect(), b))).length,
-          tag: !!tag && tag.style.borderRadius === "1.2em",
+          tag: !!tag,
           tagIn: !!tag && tag.getBoundingClientRect().top >= L.top - 1,
+          tagName: tag ? tag.textContent.trim() : "",
+          tagImg: !!tag && !!tag.querySelector("img"),
           last: kids.length ? kids[kids.length - 1].textContent.trim().slice(0, 12) : "",
           fs: parseFloat(list.style.fontSize),
+          box: [L.left, L.top, L.width, L.height].map(Math.round),
+          offScreen: L.left < -1 || L.right > innerWidth + 1 || L.top < -1,
         };
       });
-    const first = 0.058 * 0.24 * W;
-    await show(phoned(false));
+    // (the log on again: each phone drawn said back with how its bubbles were fitted — `phone=fs,first,clear,tall,wide`)
+    ack = true;
+    const first = 0.058 * 0.24 * W, clear = Math.min(first, Math.max(first * Math.pow(0.94, 3), 0.0115 * W));
+    const fitOf = (v) => {
+      const q = saidFor(v).find((x) => x.phone);
+      return q ? q.phone.split(",").map(Number) : null;
+    };
+    const v5 = await show(phoned(false));
     const p0 = await phone();
     if (!p0 || !p0.drawn) fails.push(`${W}×${H}: the phone's bubbles weren't drawn (${JSON.stringify(p0)})`);
     else if (p0.tag) fails.push(`${W}×${H}: without this copy's part, a header tag was drawn`);
-    await show(phoned(true));
+    await page.waitForTimeout(300);
+    if (fitOf(v5)) fails.push(`${W}×${H}: 2.0.3's own bubbles said back as fitted by this copy (${JSON.stringify(saidFor(v5))})`);
+    const v6 = await show(phoned(true));
     const p1 = await phone();
     const c1 = await check();
-    if (!p1 || !p1.tag || !p1.tagIn) fails.push(`${W}×${H}: the chat's header not drawn whole in the column (${JSON.stringify(p1)})`);
+    if (!p1 || !p1.tag || !p1.tagIn || !p1.tagImg || !p1.tagName.includes("مايا")) fails.push(`${W}×${H}: the chat's header not drawn whole in the column, its name and picture (${JSON.stringify(p1)})`);
     if (p1 && (p1.cut || p1.meet || p1.left)) fails.push(`${W}×${H}: the phone's bubbles cut off (${p1.cut}), meeting the subtitles' line (${p1.meet}) or left out (${p1.left})`);
     report("(the phone) off the screen", c1.off);
     report("(the phone) Arabic not right to left", c1.ltr);
-    // (a chat longer than its column: smaller, never under 2.0.3's own smallest, its latest message in, none cut across)
-    await show(phoned(true, 3));
-    const p2 = await phone();
-    if (!p2 || p2.cut || p2.meet || !p2.drawn || p2.last !== MSGS[MSGS.length - 1][1].slice(0, 12) || p2.fs < first * Math.pow(0.94, 12) - 0.05) fails.push(`${W}×${H}: a long chat not drawn whole and clear (${JSON.stringify(p2)})`);
+    await page.waitForTimeout(300);
+    const f6 = fitOf(v6);
+    if (!f6 || f6.length !== 5 || Math.abs(f6[0] - p1.fs) > 0.06 || f6[0] < clear - 0.05) fails.push(`${W}×${H}: a short chat's fit said back as ${JSON.stringify(f6)}, at ${p1 && p1.fs} px (clear ${clear.toFixed(1)})`);
+    // (the chat's name alone, no picture found: the tag with the name)
+    await show(phoned(true, 1, null));
+    const p1b = await phone();
+    if (!p1b || !p1b.tag || !p1b.tagIn || p1b.tagImg || !p1b.tagName.includes("مايا") || p1b.cut || p1b.left) fails.push(`${W}×${H}: the chat's name alone not drawn whole in the column (${JSON.stringify(p1b)})`);
+    // (chats longer than the column — twice and three times its messages: none left out or cut across, the latest in, none
+    // meeting the line or off the screen; twice over, the letters no smaller than clear — the column taller and wider)
+    const longs = [];
+    for (const times of [2, 3]) {
+      const v = await show(phoned(true, times));
+      const p = await phone();
+      await page.waitForTimeout(300);
+      const f = fitOf(v);
+      longs.push({ times, p, f });
+      if (!p || p.left || p.cut || p.meet || p.offScreen || p.drawn !== MSGS.length * times + 1 || p.last !== MSGS[MSGS.length - 1][1].slice(0, 12)) fails.push(`${W}×${H}: a chat ${times} times over not drawn whole (${JSON.stringify(p)})`);
+      if (!f || Math.abs(f[0] - p.fs) > 0.06) fails.push(`${W}×${H}: a chat ${times} times over said back as ${JSON.stringify(f)}`);
+      if (times === 2 && p && p.fs < clear - 0.05) fails.push(`${W}×${H}: a chat twice over in letters smaller than clear (${p.fs} px, ${clear.toFixed(1)}): ${JSON.stringify(f)}`);
+    }
+    const p2 = longs[1].p;
     if (shots) await page.screenshot({ path: path.join(shots, `tv-phone-${W}.png`) });
     if (errors.length) fails.push(`${W}×${H} page errors: ${errors.join(" | ")}`);
     console.log(`${W}×${H}: ${a.n} texts drawn (off the screen ${a.off.length}, not RTL ${a.ltr.length}); said back: lines ${d1.length} (draw ${d1[0] && d1[0].draw} ms, js ${d1[0] && d1[0].js} ms), page ${saidFor(v2).length}, fault ${d3.length}, log off ${saidFor(v4).length}`);
-    console.log(`${W}×${H}: the phone — 2.0.3's own ${p0 && p0.drawn} bubbles; with this copy's part ${p1 && p1.drawn} (header ${p1 && p1.tag}, cut ${p1 && p1.cut}, meeting the line ${p1 && p1.meet}); a long chat ${p2 && p2.drawn} drawn, ${p2 && p2.left} left out, at ${p2 && p2.fs.toFixed(1)} px`);
+    console.log(`${W}×${H}: the phone — 2.0.3's own ${p0 && p0.drawn} bubbles; with this copy's part ${p1 && p1.drawn} (header ${p1 && p1.tag}, its name alone ${p1b && p1b.tag && !p1b.tagImg}, cut ${p1 && p1.cut}, meeting the line ${p1 && p1.meet}) at ${p1 && p1.fs.toFixed(1)} px of ${first.toFixed(1)}, clear ${clear.toFixed(1)}; long chats ${longs.map((l) => `×${l.times}: ${l.p && l.p.drawn} drawn, ${l.p && l.p.left} left out, at ${l.p && l.p.fs.toFixed(1)} px, the column ${l.f ? l.f[3].toFixed(2) : "?"} as tall and ${l.f ? l.f[4].toFixed(2) : "?"} as wide`).join("; ")}`);
     await page.close();
   }
   await browser.close();

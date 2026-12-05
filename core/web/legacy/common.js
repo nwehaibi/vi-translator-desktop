@@ -1,4 +1,4 @@
-// Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 725d21571c1dc411253adfc87cc440b5dd1646c9b547ccad0589532818ed91d1): don't edit by hand
+// Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 755563b04f38777a25dac3a8d4aeaaefef4853eb38e0251d72545e3f3a42081d): don't edit by hand
 var _excluded = ["tail"];
 function _callSpread(a, e, l) { return a.apply(e, l); }
 function _toConsumableArray(r) { var a = _iterableToArray(r); return a === r ? _arrayLikeToArray(r) : a || _unsupportedIterableToArray(r) || _nonIterableSpread(); }
@@ -667,6 +667,7 @@ window.AS = function () {
   }
   function forkChatHeader(list, head, background) {
     var tag = document.createElement("div");
+    var pad = head.name && head.picture ? "0.15em 0.2em 0.15em 0.7em" : head.name ? "0.25em 0.8em" : "0.15em";
     Object.assign(tag.style, {
       flex: "none",
       alignSelf: "center",
@@ -675,7 +676,7 @@ window.AS = function () {
       gap: "0.4em",
       maxWidth: "92%",
       boxSizing: "border-box",
-      padding: head.name ? "0.15em 0.2em 0.15em 0.7em" : "0.15em",
+      padding: pad,
       borderRadius: "1.2em",
       background: background,
       boxShadow: "0 1px 4px rgba(0,0,0,0.25)",
@@ -696,26 +697,35 @@ window.AS = function () {
       name.textContent = head.name;
       tag.appendChild(name);
     }
-    var img = document.createElement("img");
-    img.src = head.picture;
-    Object.assign(img.style, {
-      width: "1.9em",
-      height: "1.9em",
-      flex: "none",
-      maxWidth: "none",
-      borderRadius: "50%",
-      objectFit: "cover"
-    });
-    tag.appendChild(img);
+    if (head.picture) {
+      var img = document.createElement("img");
+      img.src = head.picture;
+      Object.assign(img.style, {
+        width: "1.9em",
+        height: "1.9em",
+        flex: "none",
+        maxWidth: "none",
+        borderRadius: "50%",
+        objectFit: "cover"
+      });
+      tag.appendChild(img);
+    }
     list.appendChild(tag);
   }
   var FORK_WAY = {
     key: "",
     bottom: Infinity
   };
+  var FORK_FIT = {
+    steps: 3,
+    clear: 0.0115,
+    wider: 1.6,
+    margin: 0.02
+  };
   function forkPhoneMakeWay(root, list, P, fs, first) {
-    var H = root.clientHeight,
-      key = "".concat(P.screen, "|").concat(root.clientWidth, "x").concat(H);
+    var W = root.clientWidth,
+      H = root.clientHeight,
+      key = "".concat(P.screen, "|").concat(W, "x").concat(H);
     if (FORK_WAY.key !== key) {
       var _ref9 = [key, Infinity];
       FORK_WAY.key = _ref9[0];
@@ -726,35 +736,63 @@ window.AS = function () {
         return n.nodeType === 3 && n.textContent.trim();
       });
     };
-    var L = list.getBoundingClientRect();
     var others = root.parentElement ? root.parentElement.querySelectorAll("*") : [];
-    for (var i = 0; i < others.length; i++) {
-      var e = others[i];
-      if (root.contains(e) || !texty(e)) continue;
-      var r = e.getBoundingClientRect();
-      if (r.width && r.height && r.left < L.right - 1 && L.left < r.right - 1 && r.top < L.bottom && r.bottom > L.top + L.height / 2) FORK_WAY.bottom = Math.min(FORK_WAY.bottom, r.top - 0.01 * H);
-    }
-    var top = parseFloat(list.style.top),
-      height = parseFloat(list.style.height);
-    if (L.bottom > FORK_WAY.bottom && height > 0) {
-      list.style.height = "".concat(Math.max(height / 3, height - (L.bottom - FORK_WAY.bottom)), "px");
-    }
+    var clearOfLines = function clearOfLines() {
+      var L = list.getBoundingClientRect();
+      for (var i = 0; i < others.length; i++) {
+        var e = others[i];
+        if (root.contains(e) || !texty(e)) continue;
+        var r = e.getBoundingClientRect();
+        if (r.width && r.height && r.left < L.right - 1 && L.left < r.right - 1 && r.top < L.bottom && r.bottom > L.top + L.height / 2) FORK_WAY.bottom = Math.min(FORK_WAY.bottom, r.top - 0.01 * H);
+      }
+      var height = parseFloat(list.style.height);
+      if (L.bottom > FORK_WAY.bottom && height > 0) list.style.height = "".concat(Math.max(height / 3, height - (L.bottom - FORK_WAY.bottom)), "px");
+    };
+    clearOfLines();
     var pad = parseFloat(getComputedStyle(list).paddingTop) || 0;
-    var shown = function shown() {
-      return Array.prototype.filter.call(list.children, function (c) {
-        return c.style.display !== "none";
-      });
-    };
     var over = function over() {
-      var s = shown();
-      return s.length > 0 && (s[0].offsetTop < pad - 1 || list.scrollHeight > list.clientHeight + 1);
+      return list.children.length > 0 && (list.children[0].offsetTop < pad - 1 || list.scrollHeight > list.clientHeight + 1);
     };
-    var least = first * Math.pow(0.94, 12);
-    while (over() && fs * 0.94 >= least - 0.01) {
-      fs *= 0.94;
+    var size = function size(v) {
+      fs = v;
       list.style.fontSize = "".concat(fs, "px");
+    };
+    var clear = Math.min(first, Math.max(first * Math.pow(0.94, FORK_FIT.steps), FORK_FIT.clear * W));
+    size(first);
+    while (over() && fs * 0.94 >= clear - 0.01) size(fs * 0.94);
+    var tall = 1,
+      wide = 1;
+    if (over()) {
+      var y0 = parseFloat(list.style.top),
+        h0 = parseFloat(list.style.height),
+        y1 = FORK_FIT.margin * H;
+      if (y0 > y1 && h0 > 0) {
+        list.style.top = "".concat(y1, "px");
+        list.style.height = "".concat(h0 + y0 - y1, "px");
+        tall = (h0 + y0 - y1) / h0;
+      }
     }
-    while (over() && shown().length > 1) shown()[0].style.display = "none";
+    if (over()) {
+      var w0 = parseFloat(list.style.width),
+        x0 = parseFloat(list.style.left),
+        right = x0 >= P.screen[0] * W;
+      var most = Math.min(FORK_FIT.wider * w0, right ? W * (1 - FORK_FIT.margin) - x0 : x0 + w0 - FORK_FIT.margin * W);
+      for (var w = w0; over() && w < most - 0.5;) {
+        w = Math.min(most, w + 0.1 * w0);
+        list.style.width = "".concat(w, "px");
+        if (!right) list.style.left = "".concat(x0 + w0 - w, "px");
+        wide = w / w0;
+        clearOfLines();
+      }
+    }
+    while (over() && fs > 4) size(fs * 0.94);
+    window.forkPhoneFit = {
+      fs: fs,
+      first: first,
+      clear: clear,
+      tall: tall,
+      wide: wide
+    };
     return fs;
   }
   function renderPhoneRead(root, P) {
@@ -910,7 +948,7 @@ window.AS = function () {
       svg.appendChild(p);
       parent.appendChild(svg);
     };
-    if (R.fork && R.fork.header && R.fork.header.picture) forkChatHeader(list, R.fork.header, WHITE);
+    if (R.fork && R.fork.header && (R.fork.header.name || R.fork.header.picture)) forkChatHeader(list, R.fork.header, WHITE);
     var lastBubble = null;
     var tailed = [];
     var _iterator2 = _createForOfIteratorHelper(items),
