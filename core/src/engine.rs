@@ -3076,12 +3076,13 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
     let now = Instant::now();
     let since = |t: Instant| now.saturating_duration_since(t);
     let mut guard = PHONE_READ.lock().unwrap();
+    let fork_up = guard.as_ref().is_some_and(|s| since(s.seen) < Duration::from_millis(700)); // fork: a phone up now, as held below (fork/phone_fix.rs `detail_ok`)
     // (a phone with text on it: behind the pause menu it's a blur)
     let found = crate::phone::find_phone(&f.rgba, f.w, f.h)
         .map(|s| crate::phone::steady_screen(&mut PHONE_SCREEN.lock().unwrap(), s, now))
         .map(|scr| (scr, pr::sig(&f.rgba, f.w, f.h, pr::corners(scr))))
-        .filter(|(_, (_, detail))| *detail >= pr::DETAIL_MIN);
-    let Some((scr, (sig, _))) = found else {
+        .filter(|(_, (_, detail))| crate::fork::phone_fix::detail_ok(*detail, fork_up)); // fork: 2.0.3's `*detail >= pr::DETAIL_MIN`; on Xbox with the fixes on, a soft stream's phone too — not the pause menu's blur (fork/phone_fix.rs)
+    let Some((scr, (sig, fork_detail))) = found else { // fork: (its detail kept for `is_phone`, below)
         // (missed in a frame or two: what's shown stays up for a moment)
         let held = guard.as_ref().is_some_and(|s| since(s.seen) < Duration::from_millis(700));
         if held {
@@ -3098,7 +3099,7 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
         // (a phone's buttons, or "BACK" alone: a short chat has no "SCROLL")
         let fork_is = crate::phone::phone_buttons(&read) || read.iter().any(|(_, t)| t == "BACK"); // fork: (kept for the measurement log, below)
         crate::fork::evidence::phone_buttons(&read, fork_is); // fork: measurement log (the buttons read, and whether they make a phone)
-        crate::fork::phone_fix::is_phone(fork_is, &read, scr, f) // fork: on Xbox, "BACK" alone makes a phone only of a light shaped like a phone's screen, and a screen 2.0.3's surest search finds one with its buttons unread (fork/phone_fix.rs)
+        crate::fork::phone_fix::is_phone(fork_is, &read, scr, f, fork_detail, fork_up) // fork: on Xbox, "BACK" alone makes a phone only of a light shaped like a phone's screen, a screen 2.0.3's surest search finds one with its buttons unread, and a soft stream's frame one with the phone's own buttons or going on (fork/phone_fix.rs)
     } else {
         guard.as_ref().is_some_and(|s| s.buttons.1)
     };

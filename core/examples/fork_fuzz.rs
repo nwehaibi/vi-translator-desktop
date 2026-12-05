@@ -265,7 +265,12 @@ fn main() {
                         let buttons: Vec<_> = (0..below(4)).map(|_| (a_box(w, h), TEXTS[below(TEXTS.len() as u32) as usize].to_string())).collect();
                         // (the original's own search's box, or a box anywhere: with its buttons a phone's or not)
                         let scr = if below(2) == 0 { phone::find_phone(&f.rgba, w, h).unwrap_or_else(|| a_box(w, h)) } else { a_box(w, h) };
-                        if phone_fix::is_phone(below(2) == 0, &buttons, scr, f) {
+                        // (its detail anywhere — none, the pause menu's blur, a soft stream's, 2.0.3's least and more — and a
+                        // phone up or not)
+                        let detail = [0.0, 0.00005, 0.0003, 0.002, 0.0179, 0.018, 0.05][below(7) as usize];
+                        let up = below(2) == 0;
+                        let _ = phone_fix::detail_ok(detail, up);
+                        if phone_fix::is_phone(below(2) == 0, &buttons, scr, f, detail, up) {
                             hit("phone_fix::is_phone: a phone");
                         }
                     }

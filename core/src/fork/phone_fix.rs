@@ -36,6 +36,16 @@
 //!   its bottom, doesn't count what's over its top — a long chat's oldest bubbles were cut off unseen, and the column
 //!   ran over the subtitles below it. None of the phone's messages is left out: its letters smaller down to a size
 //!   that stays clear, then the column taller and wider, and only then smaller still.
+//! - **A phone through a soft stream, not the pause menu's blur.** 2.0.3 reads on a light only with
+//!   `phone_read::DETAIL_MIN` of detail (0.018) — the phone behind the pause menu is a blur, 0.00 — and so drops a real
+//!   phone in a soft stream's frames: a key frame at a low rate, the hand's sway, a 720p stream drawn in a bigger
+//!   window (in that one, no frame of three of the session's four chats reached it: no phone at all). The two are far
+//!   apart: the blur 0.000064 at the most, a soft stream's phone 0.0010 at the least (`SOFT_MIN` says where measured).
+//!   With the fixes on, a light between `SOFT_MIN` and 2.0.3's least is read on (`detail_ok`) — a phone up now, its
+//!   buttons deciding as in any frame; none, the phone's own among them (`PHONE_OWN`, `soft_phone`).
+
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use super::contain::{self, Part};
 use super::xbox_pages;
@@ -60,10 +70,15 @@ pub fn screen_shaped(screen: (u32, u32, u32, u32)) -> bool {
 /// - its buttons weren't read as a phone's, where 2.0.3's surest search finds a phone's screen (`sure_screen`): a phone
 ///   (logged, `phone_sure`).
 ///
-/// `f`: the frame the light was found in (its detail already checked, `phone_read::DETAIL_MIN`).
-pub fn is_phone(original: bool, buttons: &[((u32, u32, u32, u32), String)], screen: (u32, u32, u32, u32), f: &crate::frame::FrameData) -> bool {
+/// - its detail under 2.0.3's least (`detail`, a soft stream's frame let through by `detail_ok`): `soft_phone` decides.
+///
+/// `f`: the frame the light was found in (its detail already checked: `detail_ok`). `up`: a phone up now (`detail_ok`).
+pub fn is_phone(original: bool, buttons: &[((u32, u32, u32, u32), String)], screen: (u32, u32, u32, u32), f: &crate::frame::FrameData, detail: f64, up: bool) -> bool {
     if !xbox_pages::fixes() {
         return original;
+    }
+    if detail < crate::phone_read::DETAIL_MIN {
+        return contain::run(Part::Phone, || false, || soft_phone(original, buttons, screen, detail, up));
     }
     if !original {
         return contain::run(Part::Phone, || false, || sure_screen(buttons, screen, f));
@@ -127,6 +142,89 @@ fn mostly_same(a: (u32, u32, u32, u32), b: (u32, u32, u32, u32)) -> bool {
     let (x1, y1) = ((a.0 as u64 + a.2 as u64).min(b.0 as u64 + b.2 as u64), (a.1 as u64 + a.3 as u64).min(b.1 as u64 + b.3 as u64));
     let smaller = (a.2 as u64 * a.3 as u64).min(b.2 as u64 * b.3 as u64);
     x1 > x0 && y1 > y0 && smaller > 0 && (x1 - x0) * (y1 - y0) * 10 >= smaller * 8
+}
+
+/// The least detail (`phone_read::sig`) of a light read on as a phone with the fixes on (`detail_ok`): under it, the
+/// blur behind the pause menu. Measured on the user's session of 1 December (four chats, a profile: 73 pictures of a
+/// phone) and pictures made of them:
+/// - the blur behind the pause menu: 0 in the session's own three frames of it; 0.000064 at the most in 730 made — each
+///   phone blurred as the menu does, by 2 to 8 pixels, dimmed or not;
+/// - a real phone through a stream: 0.0041 at the least in the app's own player (1080p at 2 Mbps, its key frame; 720p
+///   streams' frames, as it hands them over, 0.0061), 0.0010 in a 720p stream at 1.5 Mbps drawn in a 1080p window (its
+///   key frame) — where 2.0.3's 0.018 wasn't reached by a single frame of three of the four chats;
+/// - lights that aren't a phone, as low as a soft phone's: a menu's panel 0.0023, a lit facade 0.0067, a dim wall
+///   0.0022 to 0.0118. Their buttons decide (`soft_phone`).
+///
+/// Between the blur and the stream, as far from each (four and a half times over the blur, three and a half under the
+/// stream). Softer pictures than any stream makes — a blur of 1.5 pixels over the whole picture, a 432p one drawn at
+/// 1080p — can be as low as the blur: not read, as 2.0.3 has them. VI_FORK_PHONE_SOFT sets another, to compare
+/// (2.0.3's 0.018 or more: none of this).
+pub const SOFT_MIN: f64 = 0.0003;
+
+fn soft_min() -> f64 {
+    static SET: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *SET.get_or_init(|| std::env::var("VI_FORK_PHONE_SOFT").ok().and_then(|v| v.parse().ok()).unwrap_or(SOFT_MIN))
+}
+
+/// The phone's own buttons — a chat's "SCROLL", "SEND"; a post's "OPTIONS", "VIEW COMMENTS"; a profile's "VIEW BIO" —
+/// which no other page of the game has: a phone first found in a soft frame wants one (`soft_phone`). Not "SELECT"
+/// and "BACK", 2.0.3's other phone: they're the pause menu's too ("SELECT BACK" under it in the session's case 06), and
+/// a chat list isn't read.
+pub const PHONE_OWN: [&str; 5] = ["SCROLL", "SEND", "OPTIONS", "VIEW COMMENTS", "VIEW BIO"];
+
+/// The light found read on (engine.rs `phone_whole`): 2.0.3's `detail >= phone_read::DETAIL_MIN`, as it is unless the
+/// fixes are on and its detail is under that but `SOFT_MIN` at the least — a soft stream's frame, not the pause menu's
+/// blur:
+/// - a phone up now (`up`: seen in the last 0.7 s, as 2.0.3 holds one over frames it misses): read on, its buttons
+///   deciding as in a frame with its detail (`is_phone`);
+/// - none: its buttons read, no more than once in 0.3 s (as 2.0.3 reads a phone's that's up: a soft light that isn't a
+///   phone isn't read every frame) — a phone with the phone's own among them (`is_phone`).
+pub fn detail_ok(detail: f64, up: bool) -> bool {
+    if detail >= crate::phone_read::DETAIL_MIN {
+        return true;
+    }
+    if !xbox_pages::fixes() || detail < soft_min() {
+        return false;
+    }
+    up || contain::run(Part::Phone, || false, || {
+        static TRIED: Mutex<Option<Instant>> = Mutex::new(None);
+        let mut tried = TRIED.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        let due = soft_due(*tried, now);
+        if due {
+            *tried = Some(now);
+        }
+        due
+    })
+}
+
+/// A soft light's buttons read again (`detail_ok`, no phone up): none read yet, or 0.3 s ago.
+fn soft_due(last: Option<Instant>, now: Instant) -> bool {
+    last.is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_millis(300))
+}
+
+/// A light found in a soft frame (`detail_ok`), its buttons read: a phone when it's shaped like a phone's screen
+/// (`screen_shaped`) and
+/// - one is up: its buttons as 2.0.3 takes them (`original`), the phone going on;
+/// - none is: the phone's own among them (`PHONE_OWN`).
+///
+/// Not the surest search's word (`sure_screen`): a light with no text on it is as low as a soft phone. Logged
+/// (`phone_soft`) either way.
+fn soft_phone(original: bool, buttons: &[((u32, u32, u32, u32), String)], screen: (u32, u32, u32, u32), detail: f64, up: bool) -> bool {
+    let own = buttons.iter().any(|(_, t)| PHONE_OWN.contains(&t.as_str()));
+    let taken = screen_shaped(screen) && if up { original } else { own };
+    super::linelog::emit(
+        "phone_soft",
+        serde_json::json!({
+            "detail": (detail * 1e6).round() / 1e6,
+            "up": up,
+            "taken": taken,
+            "screen": [screen.0, screen.1, screen.2, screen.3],
+            "tall": ((screen.3 as f64 / screen.2.max(1) as f64) * 100.0).round() / 100.0,
+            "buttons": buttons.iter().map(|(_, t)| super::linelog::excerpt(t)).collect::<Vec<_>>(),
+        }),
+    );
+    taken
 }
 
 /// The narrowest a message's bubble is with the fixes on, in hundredths of the picture's width (2.0.3's: 13): the
@@ -408,6 +506,9 @@ fn bar_beside(f: &crate::frame::FrameData, xs: (f64, f64), cy: f64, r: f64, bg: 
 mod tests {
     use super::*;
 
+    /// A light's detail as 2.0.3 reads on (a chat's 0.05 and up).
+    const SHARP: f64 = 0.05;
+
     fn words(w: &[&str]) -> Vec<((u32, u32, u32, u32), String)> {
         w.iter().enumerate().map(|(i, t)| ((1650, 940 + 30 * i as u32, 120, 24), t.to_string())).collect()
     }
@@ -437,26 +538,26 @@ mod tests {
         xbox_pages::test_active(Some(true));
         for s in phones {
             assert!(screen_shaped(s), "{s:?}");
-            assert!(is_phone(true, &words(&["VIEW BIO", "BACK"]), s, &dark), "a profile's buttons, a phone's screen: {s:?}");
-            assert!(is_phone(true, &words(&["BACK"]), s, &dark), "a short chat: {s:?}");
+            assert!(is_phone(true, &words(&["VIEW BIO", "BACK"]), s, &dark, SHARP, false), "a profile's buttons, a phone's screen: {s:?}");
+            assert!(is_phone(true, &words(&["BACK"]), s, &dark, SHARP, false), "a short chat: {s:?}");
         }
         for s in not {
             assert!(!screen_shaped(s), "{s:?}");
-            assert!(!is_phone(true, &words(&["SCRAP", "BACK"]), s, &dark), "a vehicle's card over the sky: {s:?}");
-            assert!(!is_phone(true, &words(&["AMOUNT", "DEPOSIT", "BACK"]), s, &dark), "the stash: {s:?}");
+            assert!(!is_phone(true, &words(&["SCRAP", "BACK"]), s, &dark, SHARP, false), "a vehicle's card over the sky: {s:?}");
+            assert!(!is_phone(true, &words(&["AMOUNT", "DEPOSIT", "BACK"]), s, &dark, SHARP, false), "the stash: {s:?}");
             // (a phone's own buttons: 2.0.3's decision, whatever the shape)
-            assert!(is_phone(true, &words(&["SCROLL", "BACK"]), s, &dark), "{s:?}");
-            assert!(is_phone(true, &words(&["SELECT", "BACK"]), s, &dark), "{s:?}");
-            assert!(is_phone(true, &words(&["OPTIONS", "VIEW COMMENTS", "BACK"]), s, &dark), "{s:?}");
+            assert!(is_phone(true, &words(&["SCROLL", "BACK"]), s, &dark, SHARP, false), "{s:?}");
+            assert!(is_phone(true, &words(&["SELECT", "BACK"]), s, &dark, SHARP, false), "{s:?}");
+            assert!(is_phone(true, &words(&["OPTIONS", "VIEW COMMENTS", "BACK"]), s, &dark, SHARP, false), "{s:?}");
         }
         // (no phone for 2.0.3, and no screen in the picture: none here either)
-        assert!(!is_phone(false, &words(&["BACK"]), phones[0], &dark));
+        assert!(!is_phone(false, &words(&["BACK"]), phones[0], &dark, SHARP, false));
         // (the fixes off — not an Xbox, the layer off, or turned off to compare: 2.0.3's decision as it is)
         xbox_pages::test_active(Some(false));
         for s in not {
-            assert!(is_phone(true, &words(&["SCRAP", "BACK"]), s, &dark));
+            assert!(is_phone(true, &words(&["SCRAP", "BACK"]), s, &dark, SHARP, false));
         }
-        assert!(!is_phone(false, &words(&["SCROLL"]), phones[0], &dark));
+        assert!(!is_phone(false, &words(&["SCROLL"]), phones[0], &dark, SHARP, false));
         xbox_pages::test_active(None);
         // (a box with no width, which no search returns: not a screen, and no division by nothing)
         assert!(!screen_shaped((10, 10, 0, 500)));
@@ -470,28 +571,28 @@ mod tests {
         let found = crate::phone::find_screen(&phone.rgba, phone.w, phone.h).expect("2.0.3's surest search finds the screen");
         assert_eq!(crate::phone::find_phone(&phone.rgba, phone.w, phone.h), Some(found), "find_phone's first search");
         xbox_pages::test_active(Some(true));
-        assert!(is_phone(false, &words(&["SS"]), found, &phone));
-        assert!(is_phone(false, &[], found, &phone));
+        assert!(is_phone(false, &words(&["SS"]), found, &phone, SHARP, false));
+        assert!(is_phone(false, &[], found, &phone, SHARP, false));
         // (as made steady: the last box, a little bigger, round the one found now)
         let held = (found.0 - 6, found.1 - 6, found.2 + 12, found.3 + 12);
-        assert!(is_phone(false, &words(&["TS DYNA"]), held, &phone), "{held:?}");
+        assert!(is_phone(false, &words(&["TS DYNA"]), held, &phone, SHARP, false), "{held:?}");
         // (the light the reading found elsewhere: not the screen this search finds)
-        assert!(!is_phone(false, &[], (100, 185, 460, 715), &phone));
+        assert!(!is_phone(false, &[], (100, 185, 460, 715), &phone, SHARP, false));
         // a strip of light down the picture's side, 2.4 times as tall as wide: no phone without its buttons
         let strip = scene(Some(((30, 50, 410, 990), [215, 214, 210])));
         let s = crate::phone::find_phone(&strip.rgba, strip.w, strip.h).expect("2.0.3 finds the strip");
         assert!(!screen_shaped(s), "{s:?}");
-        assert!(!is_phone(false, &words(&["SCRAP"]), s, &strip));
+        assert!(!is_phone(false, &words(&["SCRAP"]), s, &strip, SHARP, false));
         // a light coloured by a street lamp (a screen under it, or a lit wall), which only 2.0.3's later, looser
         // searches find: its buttons wanted, as 2.0.3 has it
         let tinted = scene(Some(((690, 185, 460, 715), [205, 175, 135])));
         assert!(crate::phone::find_screen(&tinted.rgba, tinted.w, tinted.h).is_none());
         let t = crate::phone::find_phone(&tinted.rgba, tinted.w, tinted.h).expect("2.0.3's search for a tinted screen finds it");
         assert!(screen_shaped(t), "{t:?}");
-        assert!(!is_phone(false, &[], t, &tinted));
+        assert!(!is_phone(false, &[], t, &tinted, SHARP, false));
         // (the fixes off: 2.0.3's decision as it is)
         xbox_pages::test_active(Some(false));
-        assert!(!is_phone(false, &words(&["SS"]), found, &phone));
+        assert!(!is_phone(false, &words(&["SS"]), found, &phone, SHARP, false));
         xbox_pages::test_active(None);
         // (boxes: most of the smaller one in both, or not; and none with nothing in it)
         assert!(mostly_same((0, 0, 100, 100), (5, 5, 100, 100)));
@@ -518,14 +619,14 @@ mod tests {
         assert!(found.3 as f64 > found.2 as f64 * 2.2, "{found:?}");
         let strip = crate::frame::FrameData { w, h, rgba: f, seq: 1 };
         xbox_pages::test_active(Some(true));
-        assert!(!is_phone(true, &words(&["SCRAP", "BACK"]), found, &strip));
-        assert!(is_phone(true, &words(&["SCROLL", "BACK"]), found, &strip), "a phone's own buttons: as 2.0.3 decides");
+        assert!(!is_phone(true, &words(&["SCRAP", "BACK"]), found, &strip, SHARP, false));
+        assert!(is_phone(true, &words(&["SCROLL", "BACK"]), found, &strip, SHARP, false), "a phone's own buttons: as 2.0.3 decides");
         // a phone's screen in the same scene, 1.55 times as tall as wide: a phone with "BACK" alone, as before
         let mut p = vec![30u8; (w * h * 4) as usize];
         fill(&mut p, 690, 185, 1150, 900, [215, 214, 210]);
         let found = crate::phone::find_phone(&p, w, h).expect("2.0.3 finds the screen");
         let phone = crate::frame::FrameData { w, h, rgba: p, seq: 1 };
-        assert!(is_phone(true, &words(&["BACK"]), found, &phone), "{found:?}");
+        assert!(is_phone(true, &words(&["BACK"]), found, &phone, SHARP, false), "{found:?}");
         xbox_pages::test_active(None);
     }
 
@@ -769,5 +870,108 @@ mod tests {
         assert!(lines_for_the_picture(&[name_line(&shot, "Donnie", 0.0)]).is_empty());
         assert!(chat_header(&f, scr, &shot, &[name_line(&shot, "Donnie", 0.0)], "Donnie", "ar").is_none());
         xbox_pages::test_active(None);
+    }
+
+    #[test]
+    fn fork_a_soft_streams_phone_is_read_on_not_the_pause_menus_blur() {
+        let screen = (690, 185, 461, 702);
+        let strip = (30, 50, 410, 990);
+        let dark = scene(None);
+        let soft = 0.005;
+        // (2.0.3's least and over it: read on, the fixes on or off)
+        xbox_pages::test_active(Some(false));
+        assert!(detail_ok(crate::phone_read::DETAIL_MIN, false) && detail_ok(SHARP, true));
+        // (the fixes off: 2.0.3's as it is — a soft frame isn't read, a phone up or not)
+        assert!(!detail_ok(soft, true) && !detail_ok(soft, false));
+        assert!(is_phone(true, &words(&["BACK"]), screen, &dark, soft, true), "2.0.3's decision as it is");
+        xbox_pages::test_active(Some(true));
+        // (the pause menu's blur: never, a phone up or not)
+        assert!(!detail_ok(0.0, true) && !detail_ok(0.000064, true) && !detail_ok(SOFT_MIN / 2.0, true));
+        // (a soft frame with a phone up: read on, whatever was read a moment ago)
+        assert!(detail_ok(soft, true) && detail_ok(SOFT_MIN, true));
+        // (none up: its buttons read once in 0.3 s at the most)
+        let t = Instant::now();
+        assert!(soft_due(None, t));
+        assert!(!soft_due(Some(t), t + Duration::from_millis(100)));
+        assert!(soft_due(Some(t), t + Duration::from_millis(300)));
+        // a phone first found in a soft frame: its own buttons wanted, and a phone's screen's shape
+        for w in [&["SCROLL", "BACK"][..], &["SEND"], &["OPTIONS", "VIEW COMMENTS", "BACK"], &["VIEW BIO", "BACK"]] {
+            assert!(is_phone(true, &words(w), screen, &dark, soft, false), "{w:?}");
+            assert!(!is_phone(true, &words(w), strip, &dark, soft, false), "not shaped like a screen: {w:?}");
+        }
+        // (the pause menu's buttons, a chat list's; "BACK" alone, a page's own; a lit facade's; a menu's)
+        for w in [&["SELECT", "BACK"][..], &["SELECT BACK"], &["BACK"], &["DEFUSE", "PROVOKE"], &["SELECT EXIT"], &[]] {
+            let original = crate::phone::phone_buttons(&words(w)) || w.contains(&"BACK");
+            assert!(!is_phone(original, &words(w), screen, &dark, soft, false), "{w:?}");
+        }
+        // a phone up: going on with its buttons as 2.0.3 takes them — a short chat's "BACK", its list's "SELECT", "BACK"
+        assert!(is_phone(true, &words(&["BACK"]), screen, &dark, soft, true));
+        assert!(is_phone(true, &words(&["SELECT", "BACK"]), screen, &dark, soft, true));
+        assert!(!is_phone(true, &words(&["BACK"]), strip, &dark, soft, true), "not shaped like a screen");
+        assert!(!is_phone(false, &words(&["DEFUSE", "PROVOKE"]), screen, &dark, soft, true));
+        // (and not the surest search's word in a soft frame: a light with no text on it is as low)
+        let phone = scene(Some(((690, 185, 460, 715), [215, 214, 210])));
+        let found = crate::phone::find_screen(&phone.rgba, phone.w, phone.h).expect("2.0.3's surest search finds the screen");
+        assert!(is_phone(false, &[], found, &phone, SHARP, false), "its detail as 2.0.3 reads on: a phone");
+        assert!(!is_phone(false, &[], found, &phone, soft, false) && !is_phone(false, &[], found, &phone, soft, true));
+        xbox_pages::test_active(None);
+    }
+
+    #[test]
+    fn fork_the_detail_tells_a_soft_stream_from_the_pause_menus_blur() {
+        // a phone's screen made here, 1080p: light (232), its messages in rows of dark strokes as wide as a stream draws
+        // a letter's (2 pixels, 14 tall, 3 apart, a word's gap after five), in a dim scene
+        let (w, h) = (1920usize, 1080usize);
+        let scr = (690u32, 185u32, 461u32, 702u32);
+        let mut lum = vec![35f64; w * h];
+        for y in scr.1 as usize..(scr.1 + scr.3) as usize {
+            for x in scr.0 as usize..(scr.0 + scr.2) as usize {
+                let (rx, ry) = (x - scr.0 as usize, y - scr.1 as usize);
+                let row = ry % 46;
+                let letter = rx > 30 && rx < 420 && (14..28).contains(&row) && rx % 5 < 2 && (rx / 5) % 6 != 5;
+                lum[y * w + x] = if letter { 60.0 } else { 232.0 };
+            }
+        }
+        let detail = |l: &[f64], fw: usize, fh: usize, s: (u32, u32, u32, u32)| {
+            let rgba: Vec<u8> = l.iter().flat_map(|&v| {
+                let v = v.round().clamp(0.0, 255.0) as u8;
+                [v, v, v, 255]
+            }).collect();
+            crate::phone_read::sig(&rgba, fw as u32, fh as u32, crate::phone_read::corners(s)).1
+        };
+        // (each pixel the mean of those within `r` of it, across then down, `n` times: a blur 0.8 pixels wide once with
+        // `r` 1, 2.4 three times with 2 — the pause menu's are 2 to 8)
+        let blur = |l: &[f64], r: usize, n: usize| {
+            let mut a = l.to_vec();
+            for _ in 0..n {
+                let mut b = a.clone();
+                for y in 0..h {
+                    for x in 0..w {
+                        let (x0, x1) = (x.saturating_sub(r), (x + r).min(w - 1));
+                        b[y * w + x] = (x0..=x1).map(|i| a[y * w + i]).sum::<f64>() / (x1 - x0 + 1) as f64;
+                    }
+                }
+                for y in 0..h {
+                    for x in 0..w {
+                        let (y0, y1) = (y.saturating_sub(r), (y + r).min(h - 1));
+                        a[y * w + x] = (y0..=y1).map(|i| b[i * w + x]).sum::<f64>() / (y1 - y0 + 1) as f64;
+                    }
+                }
+            }
+            a
+        };
+        // (these letters' edges are sharper than a stream's: a stream's softness takes less of their detail than of a
+        // real phone's — 0.10 to 0.07 to 0.17 here, 0.026 to 0.001 there, SOFT_MIN says. What's the same: the pause
+        // menu's blur leaves none, a stream's softness some)
+        let sharp = detail(&lum, w, h, scr);
+        assert!(sharp >= crate::phone_read::DETAIL_MIN, "sharp {sharp}");
+        for (r, n) in [(1, 1), (1, 2)] {
+            let soft = detail(&blur(&lum, r, n), w, h, scr);
+            assert!(soft >= SOFT_MIN, "a stream's softness ({r}, {n}): {soft}");
+        }
+        for (r, n) in [(2, 3), (4, 3)] {
+            let paused = detail(&blur(&lum, r, n), w, h, scr);
+            assert!(paused < SOFT_MIN, "the pause menu's blur ({r}, {n}): {paused}");
+        }
     }
 }
