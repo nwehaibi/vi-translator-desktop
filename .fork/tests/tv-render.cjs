@@ -404,8 +404,9 @@ async function main() {
       hudOf(vg3) !== `prompts:${pg3 && pg3.shown ? 1 : 0}/1` ? `said back as ${hudOf(vg3)}` : "",
     ].filter(Boolean));
     // (h) all at once, with the buttons page up (the server leaves out the prompts then: fork/hud.rs): none over another,
-    // the buttons page or a line
-    const all = hudded([scene("إيبسوم", 0.45, 0.35), vehicle(rect)]);
+    // the buttons page or a line. (The prompt well clear of the card: at 0.45 its Arabic met the card by 2 px with the
+    // CI's fonts, and was left out — as it should be, a test of no room, not this one)
+    const all = hudded([scene("إيبسوم", 0.30, 0.35), vehicle(rect)]);
     all.buttons = Object.assign(JSON.parse(JSON.stringify(tpl)), { id: "lorem_buttons" });
     const vh = await show(all);
     const oh = await overlays();
