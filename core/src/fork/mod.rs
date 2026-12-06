@@ -31,6 +31,9 @@
 //! - `hud`: this copy's own overlays on Xbox beside the subtitles (the game's interaction prompts at the bottom right);
 //! - `contain`: this copy's parts on the reading's path held apart from it (a fault in one turns that part off for the
 //!   session, logged; the original's reading goes on);
+//! - `xbox_icons`: Xbox's button icons as the game draws them (a light shape in a black outline: a disc, a held one's
+//!   ring, a bumper, the D-pad), and the prompts they make with the words beside them, for the layer's buttons page and
+//!   the prompts over the scene;
 //! - `evidence`: evidence for the field tests (the state each TV is sent, a page's checks, the phone's pieces
 //!   as read, in the measurement log; a moment marked, its frames and states saved by the app).
 
@@ -46,4 +49,5 @@ pub mod settings;
 pub mod timeline;
 pub mod tv_levels;
 pub mod tv_timing;
+pub mod xbox_icons;
 pub mod xbox_pages;
