@@ -235,6 +235,128 @@
     };
   }
 
+  // ---- the buttons at the bottom right as Xbox draws them, found in Rust (fork/xbox_icons.rs): the script looks for
+  // PlayStation's pictures there, and its column search's shapes run into a light wall. The right edge's column
+  // ("SCRUB ⓇⓉ" over "BACK Ⓑ", the shower's; "DEPOSIT ($788) Ⓐ", the bank's) and the bottom row: each prompt its
+  // icons — a held button's ring, two bumpers "LB RB" as one — and the words left of them, as many letters as Rust
+  // counted. The page's key is theirs (where each is, where its words start); its read the script's own way: the
+  // words read by OCR in one go, each given to its prompt, the script's word for a button it knows and the app's
+  // translation for the rest, a word it doesn't know kept when it is the game's capitals (an Xbox icon is beside it).
+  // A count or an amount after the words, "(0/3)", "($788)", goes with them. None found: the script's page, as it is.
+  const xboxPrompts = (f) => {
+    const got = [];
+    if (typeof __fork_xbox_prompts !== "function" || typeof pxRect !== "function") return got;
+    for (const z of [{ x: 0.88, y: 0.45, w: 0.115, h: 0.545 }, { x: 0.45, y: 0.9, w: 0.45, h: 0.095 }]) {
+      let ps = [];
+      try { ps = JSON.parse(__fork_xbox_prompts(JSON.stringify(pxRect(f, z)), '{"side":"left"}')) || []; } catch (e) { ps = []; }
+      for (const p of ps) {
+        if (!p.words || p.letters < 2) continue;
+        const cx = p.x + p.w / 2, cy = p.y + p.h / 2;
+        if (!got.some((o) => cx >= o.x && cx <= o.x + o.w && cy >= o.y && cy <= o.y + o.h)) got.push(p);
+      }
+    }
+    return got;
+  };
+  // (by each prompt's middle — a held button's ring and the button alone share it — and where its words start)
+  const xboxKey = (f, ps) => {
+    const step = Math.max(f.w * 0.01, 4), wide = Math.max(f.w * 0.015, 6);
+    return "xbox " + ps.map((p) => Math.round((p.x + p.w / 2) / step) + "/" + Math.round((p.y + p.h / 2) / step) + "/" + Math.round(p.words.x / wide)).join(" ");
+  };
+  const COUNT = /\s*\(\s*(\d+?)\s*[\/|1Il]\s*(\d+)\s*\)?\s*$/;
+  const MONEY = /\s*\(\s*[$S]\s*([\d,.]+)\s*\)?\s*$/;
+  // (a prompt's words, read one prompt at a time: first its letters alone — Rust tells them from the wall by their
+  // outlines and draws them white on black; the shower's white letters on white tiles read as noise in a plain crop —
+  // then, when that gave no word the script knows nor as many letters as Rust counted, the crop itself up to its
+  // icons, plain and brightened. Of the reads: a word the script knows, else the one nearest Rust's count)
+  const readWords = (f, p) => {
+    const m = Math.round(f.h * 0.006), w = p.words;
+    const x0 = Math.max(w.x - m, 0), x1 = Math.min(w.x + w.w + m, p.x - 1);
+    const area = { x: x0, y: Math.max(w.y - m, 0), w: Math.max(x1 - x0, 1), h: w.h + 2 * m };
+    const parse = (text) => {
+      text = String(text || "").replace(/\s+/g, " ").trim();
+      if (!text) return null;
+      const count = COUNT.exec(text), money = count ? null : MONEY.exec(text);
+      const tail = count ? `(${count[1]}/${count[2]})` : money ? `($${money[1]})` : "";
+      const cut = count || money;
+      const word = (cut ? text.slice(0, cut.index) : text).trim().replace(/(?<=[A-Z])0|0(?=[A-Z])/g, "O");
+      const hit = known(word, BUTTON_NAMES);
+      const caps = (word.match(/[A-Z]/g) || []).length, small = (word.match(/[a-z]/g) || []).length;
+      const other = !hit && caps >= 3 && small <= caps / 4 && /^[A-Za-z0-9 &'\-\/]+$/.test(word);
+      if (!(hit && !hit.cut) && !other) return null;
+      const en = hit ? hit.en : word;
+      return { en, tail, hit: !!hit, off: Math.abs((en + tail).replace(/\s/g, "").length - p.letters) };
+    };
+    const got = [];
+    const good = () => got.some((c) => c.hit || c.off === 0);
+    if (typeof __fork_xbox_words === "function") {
+      let r = null;
+      try { r = JSON.parse(__fork_xbox_words(JSON.stringify(area), '{"scale":2}')); } catch (e) { r = null; }
+      const c = r && parse(r.text);
+      if (c) got.push(c);
+    }
+    for (const opts of [{ scale: 2 }, { scale: 2, boost: 2 }]) {
+      if (good()) break;
+      const words = [].concat(...segments(f, area, opts, 1.2).map((sg) => sg.words)).sort((u, v) => u.x - v.x);
+      const c = parse(words.map((o) => o.text).join(" "));
+      if (c) got.push(c);
+    }
+    got.sort((u, v) => (v.hit ? 1 : 0) - (u.hit ? 1 : 0) || u.off - v.off);
+    return got[0] || null;
+  };
+  const readXbox = (f, ps) => {
+    const column = ps.length > 1 && Math.max(...ps.map((p) => p.y)) - Math.min(...ps.map((p) => p.y)) > Math.min(...ps.map((p) => p.h));
+    const out = [];
+    for (const p of ps) {
+      const c = readWords(f, p);
+      if (!c) continue;
+      const { en, tail } = c;
+      const t = vi.buttonWord(en);
+      const own = (t && t[1]) || ownWord(en) || "";
+      const w = p.words;
+      const ink = f.pixels({ x: w.x, y: w.y, w: w.w, h: w.h }, { step: 1, bright: [95, 255], spread: [0, 28], median: true });
+      const back = f.median({ x: w.x, y: w.y - 2, w: w.w, h: w.h + 4 }, { step_x: 2, step_y: 1, exclude: [w.x, w.y, w.x + w.w, w.y + w.h] }) || { r: 0, g: 0, b: 0 };
+      const fg = (ink.box && ink.median) || f.contrast({ x: w.x, y: w.y, w: w.w, h: w.h }, back, 0.12) || { r: 255, g: 255, b: 255 };
+      const th = Math.round(f.h * 0.0176);
+      let tx0 = w.x, tx1 = w.x + w.w, ty = Math.round(w.y + w.h / 2 - th / 2);
+      const key = "xbox:" + en;
+      const was = BUTTON_AT[key];
+      if (was && Math.abs(was.x1 - tx1) <= 4 && Math.abs(was.ty - ty) <= 4) (tx0 = was.x0), (tx1 = was.x1), (ty = was.ty);
+      else BUTTON_AT[key] = { x0: tx0, x1: tx1, ty };
+      const b = { en: tail ? en + " " + tail : en, ar: own ? (tail ? own + " " + tail : own) : "", fg: hex(fg), text_rect: f.box(tx0, ty, tx1 - tx0, th) };
+      // (its icons cut from the frame as the game shows them: whole — the ring, the bumpers' pair, a greyed one — or
+      // the light shape alone)
+      const dim = Math.max(fg.r, fg.g, fg.b) < 200;
+      const whole = dim || p.icons.length > 1 || p.icons.some((ic) => ic.kind === "XBOX_RING");
+      const icon = f.icon({ x: p.x, y: p.y, w: p.w, h: p.h }, whole ? 0 : 140);
+      b.icon_rect = f.box(p.x, Math.round(ty + th / 2 - p.h / 2), p.w, p.h);
+      if (icon) b.icon = icon;
+      if (column) b.beside = true;
+      out.push(Object.assign(b, { x0: tx0 }));
+    }
+    out.sort((a, b) => a.x0 - b.x0);
+    for (const b of out) delete b.x0;
+    return out.reverse();
+  };
+  globalThis.__fork_xbox_buttons = (f) => xboxKey(f, xboxPrompts(f)); // (for this copy's tests)
+  const buttonsPage = page("gta6_buttons");
+  if (fixes && buttonsPage && typeof buttonsPage.present === "function" && typeof buttonsPage.read === "function" && typeof segments === "function" && typeof known === "function" && typeof BUTTON_NAMES !== "undefined" && typeof BUTTON_AT === "object") {
+    const devPresent = buttonsPage.present, devRead = buttonsPage.read;
+    buttonsPage.present = function (f) {
+      const ps = xboxPrompts(f);
+      if (!ps.length) return devPresent.apply(this, arguments);
+      // (the place lookup's legend: that page's, with its other lines, as the script has it)
+      if ((typeof vi.on !== "function" || vi.on("place_lookup")) && typeof lookUp === "function" && lookUp(f)) return null;
+      return { key: xboxKey(f, ps) };
+    };
+    buttonsPage.read = function (f) {
+      const ps = xboxPrompts(f);
+      if (!ps.length) return devRead.apply(this, arguments);
+      const buttons = readXbox(f, ps);
+      if (!buttons.length) return null;
+      return { id: "gta6_buttons", title: { x: 0, y: 0, w: 0, h: 0 }, menu: [], buttons, buttons_row: buttonsRow(buttons) };
+    };
+  }
+
   // ---- Xbox's buttons: none of the app's PlayStation pictures (each cut from the screen instead, as the game
   // draws it), and a button the script writes out by its Xbox name
   globalThis.__game_icon_at = () => "";

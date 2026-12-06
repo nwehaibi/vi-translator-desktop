@@ -2,12 +2,13 @@
 //! (fork/xbox_icons.rs) finds on each frame of a folder (PNG), at the script's size (a picture taller than 1200 at
 //! 1080p, as the pages script is given it): the buttons' places (`buttons`: the bottom row and the right column, words
 //! left of their icons) or the scene's middle (`scene`: a prompt's words right of its icons); and how long each frame
-//! took. For checking it on a player's frames, which stay where they are (nothing is written).
+//! took. For checking it on a player's frames, which stay where they are (nothing is written). `letters <out>`: each
+//! button's words as the layer gives them to OCR (`letters_image`) and as they are in the frame, as PNG in `<out>`.
 
 use std::path::PathBuf;
 use std::time::Instant;
 
-use vi_translator_core::fork::xbox_icons::{find, prompts, Side, LEVELS};
+use vi_translator_core::fork::xbox_icons::{find, letters_image, prompts, Side, LEVELS};
 use vi_translator_core::frame::FrameData;
 
 fn load(p: &std::path::Path) -> anyhow::Result<FrameData> {
@@ -63,6 +64,21 @@ fn main() -> anyhow::Result<()> {
         let ms = t.elapsed().as_secs_f64() * 1000.0;
         times.push(ms);
         let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        if mode == "letters" {
+            let out = PathBuf::from(a.get(3).ok_or_else(|| anyhow::anyhow!("a folder to write to"))?);
+            let m = (f.h as f64 * 0.006).round() as u32;
+            for (i, q) in found.iter().enumerate() {
+                let Some(wr) = q.words else { continue };
+                let x0 = wr.0.saturating_sub(m);
+                let x1 = (wr.0 + wr.2 + m).min(q.rect.0.saturating_sub(1));
+                let rect = (x0, wr.1.saturating_sub(m), x1.saturating_sub(x0).max(1), wr.3 + 2 * m);
+                if let Some((lw, lh, rgba, _)) = letters_image(&f, rect, &LEVELS) {
+                    image::RgbaImage::from_raw(lw, lh, rgba).expect("its size").save(out.join(format!("{name}_{i}_letters.png")))?;
+                }
+                let img = image::RgbaImage::from_raw(f.w, f.h, f.rgba.clone()).expect("its size");
+                image::imageops::crop_imm(&img, rect.0, rect.1, rect.2, rect.3).to_image().save(out.join(format!("{name}_{i}_crop.png")))?;
+            }
+        }
         let desc: Vec<String> = found
             .iter()
             .map(|p| {

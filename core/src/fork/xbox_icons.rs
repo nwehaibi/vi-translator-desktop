@@ -160,6 +160,22 @@ struct Shapes {
 
 impl Shapes {
     /// A shape's pixels over its box, row by row.
+    /// A shape's colour: the mean of its pixels in the frame (`a`: the part it was found in).
+    fn ink(&self, a: &Area, c: &Comp) -> [f64; 3] {
+        let (mut sum, mut n) = ([0f64; 3], 0f64);
+        let mut i = c.first;
+        while i != NONE {
+            let (y, x0, x1) = self.runs[i as usize];
+            let row = ((a.y + y) * a.f.w + a.x) as usize;
+            for p in a.f.rgba[(row + x0 as usize) * 4..(row + x1 as usize) * 4].chunks_exact(4) {
+                (0..3).for_each(|k| sum[k] += p[k] as f64);
+                n += 1.0;
+            }
+            i = self.next[i as usize];
+        }
+        sum.map(|v| v / n.max(1.0))
+    }
+
     fn mask(&self, c: &Comp) -> Vec<bool> {
         let w = c.w();
         let mut m = vec![false; (w * c.h()) as usize];
@@ -476,6 +492,8 @@ fn kind_of(a: &Area, sh: &Shapes, c: &Comp, level: u8, s: f64) -> Option<(Kind, 
 struct Look {
     icons: Vec<Icon>,
     letters: Vec<Rect>,
+    /// (each letter's colour)
+    inks: Vec<[f64; 3]>,
     dots: Vec<Rect>,
 }
 
@@ -485,7 +503,7 @@ struct Look {
 fn look(a: &Area, levels: &[u8], badges: bool, want_letters: bool) -> Look {
     let s = a.f.h as f64 / 1080.0;
     let l = LETTER_H * s;
-    let mut out = Look { icons: Vec::new(), letters: Vec::new(), dots: Vec::new() };
+    let mut out = Look { icons: Vec::new(), letters: Vec::new(), inks: Vec::new(), dots: Vec::new() };
     let mut todo: Vec<Span> = vec![(0, 0, a.w, a.h)];
     for &level in levels {
         let mut next: Vec<Span> = Vec::new();
@@ -507,6 +525,7 @@ fn look(a: &Area, levels: &[u8], badges: bool, want_letters: bool) -> Look {
                 }
                 if want_letters && h >= 0.72 * l && h <= 1.35 * l && w <= 1.15 * h {
                     out.letters.push((a.x + c.x0, a.y + c.y0, c.w(), c.h()));
+                    out.inks.push(sh.ink(a, c));
                 }
                 if w > 2.4 * h || w < 0.7 * h {
                     continue;
@@ -534,21 +553,28 @@ fn look(a: &Area, levels: &[u8], badges: bool, want_letters: bool) -> Look {
         }
     }
     out.icons = keep_one(out.icons);
-    out.letters = once(out.letters);
+    (out.letters, out.inks) = once_with(out.letters, out.inks);
     out.dots = once(out.dots);
     out
 }
 
 /// Shapes found at several levels, kept once: each whose middle no shape kept before has.
 fn once(found: Vec<Rect>) -> Vec<Rect> {
-    let mut kept: Vec<Rect> = Vec::new();
-    for r in found {
+    let n = found.len();
+    once_with(found, vec![(); n]).0
+}
+
+/// `once`, with what goes with each shape (`with`, as many).
+fn once_with<T>(found: Vec<Rect>, with: Vec<T>) -> (Vec<Rect>, Vec<T>) {
+    let (mut kept, mut kept_with): (Vec<Rect>, Vec<T>) = (Vec::new(), Vec::new());
+    for (r, t) in found.into_iter().zip(with) {
         let (cx, cy) = (r.0 * 2 + r.2, r.1 * 2 + r.3);
         if !kept.iter().any(|o| o.0 * 2 <= cx && cx <= (o.0 + o.2) * 2 && o.1 * 2 <= cy && cy <= (o.1 + o.3) * 2) {
             kept.push(r);
+            kept_with.push(t);
         }
     }
-    kept
+    (kept, kept_with)
 }
 
 /// The "⋮" just past a prompt's icons `b` (frame pixels), if there is one: three light dots in a column, evenly
@@ -669,7 +695,8 @@ pub fn prompts(f: &FrameData, r: Rect, side: Side, levels: &[u8]) -> Vec<Prompt>
             Side::Left => (b.0.saturating_sub(reach), top, b.0.min(reach), bottom - top),
             Side::Right => (b.0 + b.2, top, reach.min(f.w.saturating_sub(b.0 + b.2)), bottom - top),
         };
-        let (lets, dots) = Area::of(f, band).map(|a| look(&a, levels, false, true)).map(|k| (k.letters, k.dots)).unwrap_or_default();
+        let (lets, inks, dots) = Area::of(f, band).map(|a| look(&a, levels, false, true)).map(|k| (k.letters, k.inks, k.dots)).unwrap_or_default();
+        let ink_of: Vec<(Rect, [f64; 3])> = lets.iter().copied().zip(inks).collect();
         let mut rect = *b;
         let on_line: Vec<Rect> = lets.into_iter().filter(|t| (t.1 as f64 + t.3 as f64 / 2.0 - mid).abs() <= 0.45 * l).collect();
         let other_icon = |x0: u32, x1: u32| boxes.iter().any(|o| o != b && o.0 < x1 && x0 < o.0 + o.2 && (o.1 as f64 + o.3 as f64 / 2.0 - mid).abs() <= 0.6 * l);
@@ -716,7 +743,10 @@ pub fn prompts(f: &FrameData, r: Rect, side: Side, levels: &[u8]) -> Vec<Prompt>
         if side == Side::Right && (words.is_none() || !capitals(&taken, l)) {
             continue;
         }
-        out.push(Prompt { icons: g, rect, words, letters: taken.len() as u32 });
+        let lines = reach_lines(&taken.iter().map(|t| (t.1, t.1 + t.3)).collect::<Vec<_>>(), l);
+        let inked = same_ink(&taken.iter().map(|t| ink_of.iter().find(|(r, _)| r == t).map(|(_, k)| *k).unwrap_or_default()).collect::<Vec<_>>());
+        let letters = lines.iter().zip(&inked).filter(|(a, b)| **a && **b).count() as u32;
+        out.push(Prompt { icons: g, rect, words, letters });
     }
     out.sort_by_key(|p| (p.rect.1, p.rect.0));
     out
@@ -738,6 +768,31 @@ fn capitals(letters: &[Rect], l: f64) -> bool {
     (0.85 * l..=1.25 * l).contains(&h) && on * 5 >= letters.len() * 4
 }
 
+/// Of letters (their tops and bottoms), which reach from the capitals' top line to their bottom line (the medians, within
+/// 0.15 of a capital's height `l`): a capital, a figure, a bracket or a "$" (taller) — not a sliver of the wall between
+/// two words' outlines ("PUT DOWN" over the kitchen's wall).
+fn reach_lines(tb: &[(u32, u32)], l: f64) -> Vec<bool> {
+    let median = |mut v: Vec<u32>| {
+        v.sort_unstable();
+        v.get(v.len() / 2).copied().unwrap_or(0) as f64
+    };
+    let (top, bottom) = (median(tb.iter().map(|t| t.0).collect()), median(tb.iter().map(|t| t.1).collect()));
+    tb.iter().map(|&(t, b)| t as f64 <= top + 0.15 * l && b as f64 >= bottom - 0.15 * l).collect()
+}
+
+/// Of letters' colours, which are the prompt's ink: within 32 of their median in each channel — not a sliver of a
+/// coloured wall between two words' outlines (the kitchen's sand-coloured one, past "PUT").
+fn same_ink(inks: &[[f64; 3]]) -> Vec<bool> {
+    let med: Vec<f64> = (0..3)
+        .map(|k| {
+            let mut v: Vec<f64> = inks.iter().map(|c| c[k]).collect();
+            v.sort_by(|a, b| a.total_cmp(b));
+            v.get(v.len() / 2).copied().unwrap_or(0.0)
+        })
+        .collect();
+    inks.iter().map(|c| (0..3).all(|k| (c[k] - med[k]).abs() <= 32.0)).collect()
+}
+
 fn union(rs: impl Iterator<Item = Rect>) -> Rect {
     let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
     for r in rs {
@@ -750,6 +805,89 @@ fn union(rs: impl Iterator<Item = Rect>) -> Rect {
         return (0, 0, 0, 0);
     }
     (x0, y0, x1 - x0, y1 - y0)
+}
+
+/// A prompt's words as their letters alone (`r`: where they are, frame pixels): each letter-sized light shape there,
+/// at the first of `levels` it stands apart at — its dark outline keeps it from a light wall at one — drawn white on
+/// black, with a margin, the rest left out (the wall, an icon's edge). For OCR: the game's white letters on the shower's
+/// white tiles read as noise in a plain crop. Its width, height and pixels (RGBA), and where it starts in the frame.
+pub fn letters_image(f: &FrameData, r: Rect, levels: &[u8]) -> Option<(u32, u32, Vec<u8>, (u32, u32))> {
+    let a = Area::of(f, r)?;
+    let s = f.h as f64 / 1080.0;
+    let l = LETTER_H * s;
+    let mut kept: Vec<(Comp, Vec<bool>, [f64; 3])> = Vec::new();
+    for &level in levels {
+        let sh = shapes(&a, (0, 0, a.w, a.h), level);
+        for c in &sh.comps {
+            let (w, h) = (c.w() as f64, c.h() as f64);
+            if c.on_edge((0, 0, a.w, a.h)) || h < 0.72 * l || h > 1.35 * l || w > 1.15 * h {
+                continue;
+            }
+            let (cx, cy) = (c.x0 + c.x1, c.y0 + c.y1);
+            if kept.iter().any(|(o, _, _)| o.x0 * 2 <= cx && cx <= o.x1 * 2 && o.y0 * 2 <= cy && cy <= o.y1 * 2) {
+                continue;
+            }
+            kept.push((*c, sh.mask(c), sh.ink(&a, c)));
+        }
+    }
+    let on = reach_lines(&kept.iter().map(|(c, _, _)| (c.y0, c.y0 + c.h())).collect::<Vec<_>>(), l);
+    let inked = same_ink(&kept.iter().map(|(_, _, k)| *k).collect::<Vec<_>>());
+    let kept: Vec<(Comp, Vec<bool>)> = kept.into_iter().zip(on.into_iter().zip(inked)).filter_map(|((c, m, _), (on, inked))| (on && inked).then_some((c, m))).collect();
+    if kept.is_empty() {
+        return None;
+    }
+    let pad = (4.0 * s).round().max(2.0) as u32;
+    let (w, h) = (a.w + 2 * pad, a.h + 2 * pad);
+    let mut rgba = [0u8, 0, 0, 255].repeat((w * h) as usize);
+    for (c, m) in &kept {
+        for y in 0..c.h() {
+            for x in 0..c.w() {
+                if m[(y * c.w() + x) as usize] {
+                    let i = (((c.y0 + y + pad) * w + c.x0 + x + pad) * 4) as usize;
+                    rgba[i..i + 3].copy_from_slice(&[255, 255, 255]);
+                }
+            }
+        }
+    }
+    Some((w, h, rgba, (a.x.saturating_sub(pad), a.y.saturating_sub(pad))))
+}
+
+/// `__fork_xbox_words(rect, opts)`: the words of `letters_image` read by OCR, enlarged `scale` times (2): `{text,
+/// words: [{text, x, y, w, h}]}`, frame pixels.
+pub fn script_words(f: &FrameData, ocr: &crate::ocr::Ocr, rect: &str, opts: &str) -> String {
+    #[derive(serde::Deserialize, Default)]
+    struct O {
+        scale: Option<u32>,
+    }
+    let none = || r#"{"text":"","words":[]}"#.to_string();
+    let o: O = serde_json::from_str(opts).unwrap_or_default();
+    let Some(r) = rect_of(rect) else { return none() };
+    let Some((w, h, rgba, (x0, y0))) = letters_image(f, r, &LEVELS) else { return none() };
+    let k = o.scale.unwrap_or(2).clamp(1, 4);
+    let img = image::RgbaImage::from_raw(w, h, rgba).expect("its size");
+    let img = if k > 1 { image::imageops::resize(&img, w * k, h * k, image::imageops::FilterType::Triangle) } else { img };
+    let crop = crate::ocr::Crop { w: w * k, h: h * k, rgba: img.into_raw() };
+    let Ok(words) = ocr.recognize(&crop) else { return none() };
+    let ws: Vec<serde_json::Value> = words
+        .iter()
+        .map(|t| serde_json::json!({ "text": t.text, "x": x0 + t.rect.0 / k, "y": y0 + t.rect.1 / k, "w": t.rect.2 / k, "h": t.rect.3 / k }))
+        .collect();
+    let text = words.iter().map(|t| t.text.as_str()).collect::<Vec<_>>().join(" ");
+    serde_json::json!({ "text": text, "words": ws }).to_string()
+}
+
+/// A button's words and the count or amount after them, "DEPOSIT ($788)": ("DEPOSIT", "($788)") — a bracket at the
+/// end with no letters in it, words before it. None otherwise.
+pub fn tail(en: &str) -> Option<(&str, &str)> {
+    let t = en.trim_end();
+    let open = t.rfind('(')?;
+    let (base, tail) = (t[..open].trim_end(), &t[open..]);
+    (t.ends_with(')') && base.chars().filter(|c| c.is_alphabetic()).count() >= 2 && !tail.chars().any(char::is_alphabetic)).then_some((base, tail))
+}
+
+/// `tail`, while the Xbox layer's fixes are on (engine.rs' marked hook: a button's translation).
+pub fn tail_on_xbox(en: &str) -> Option<(&str, &str)> {
+    (crate::fork::xbox_pages::active() && crate::fork::xbox_pages::fixes()).then(|| tail(en)).flatten()
 }
 
 // ---- for the layer's script (pagescript.rs' marked hooks: `__fork_xbox_icons`, `__fork_xbox_icon_at`,
@@ -1059,6 +1197,15 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_buttons_amount_or_count_after_its_words() {
+        assert_eq!(tail("DEPOSIT ($788)"), Some(("DEPOSIT", "($788)")));
+        assert_eq!(tail("TAKE AMMO PACK (0/3)"), Some(("TAKE AMMO PACK", "(0/3)")));
+        assert_eq!(tail("SAVE (PHOTO)"), None);
+        assert_eq!(tail("($5)"), None);
+        assert_eq!(tail("BACK"), None);
+    }
+
+    #[test]
     fn at_720p_the_sizes_follow_the_picture() {
         // (a disc two thirds of 1080p's, on a 720p picture)
         let mut big = Canvas::new(1280, 720, 30);
@@ -1081,5 +1228,25 @@ pub(crate) mod tests {
         let p: serde_json::Value = serde_json::from_str(&script_prompts(&c.f, r#"{"x":100,"y":80,"w":200,"h":140}"#, r#"{"side":"left"}"#)).unwrap();
         assert_eq!(p[0]["icons"][0]["kind"], "XBOX_DISC");
         assert!(p[0]["words"].is_null());
+    }
+
+    #[test]
+    fn a_prompts_letters_alone_white_on_black_over_a_light_wall() {
+        // (the shower's: light letters in their dark outlines on white tiles — the wall left out, each letter whole)
+        let mut c = Canvas::new(400, 1080, 235);
+        let right = c.word(100, 500, 5, [250, 250, 250]);
+        // (and slivers of the wall in the outlines past them: not letters — one short, one a letter's height in the
+        // wall's colour)
+        c.rect(right + 2, 498, 8, 22, [10, 10, 10]);
+        c.rect(right + 5, 504, 3, 15, [240, 240, 240]);
+        c.rect(right + 10, 498, 8, 22, [10, 10, 10]);
+        c.rect(right + 13, 500, 3, 18, [200, 170, 130]);
+        let aw = (right + 20 - 90) as u32;
+        let (w, h, rgba, (x0, y0)) = letters_image(&c.f, (90, 490, aw, 38), &LEVELS).expect("its letters");
+        assert_eq!((x0, y0, w, h), (86, 486, aw + 8, 46));
+        let white = |x: u32, y: u32| rgba[((y * w + x) * 4) as usize] == 255;
+        assert_eq!(rgba.chunks_exact(4).filter(|p| p[0] == 255).count(), 5 * (10 * 18 - 2 * 8));
+        assert!(white(101 - x0, 501 - y0) && !white(104 - x0, 506 - y0) && !white(95 - x0, 495 - y0));
+        assert!(letters_image(&c.f, (10, 10, 60, 38), &LEVELS).is_none());
     }
 }

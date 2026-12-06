@@ -3837,6 +3837,12 @@ fn localize_screen(l: &mut screens::ScreenLayout, cache: &HashMap<String, String
     }
     for b in l.buttons.iter_mut() {
         if untranslated(&b.ar, &b.en) {
+            // fork: on Xbox, a button's count or amount after its words ("DEPOSIT ($788)") put back after their translation,
+            // not translated with them: the words' stays known as the amount changes (fork/xbox_icons.rs: tail)
+            if let Some((base, tail)) = crate::fork::xbox_icons::tail_on_xbox(&b.en) { // fork
+                b.ar = get(base, &mut missing).map(|ar| format!("{ar} {tail}")).unwrap_or_else(|| b.en.clone()); // fork
+                continue; // fork
+            } // fork
             b.ar = get(&b.en, &mut missing).unwrap_or_else(|| b.en.clone());
         }
     }
