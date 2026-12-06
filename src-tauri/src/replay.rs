@@ -83,6 +83,21 @@ pub fn cli(args: &[String]) -> Option<i32> {
             1
         }
     };
+    // `--fork-hud <frames>… [--paddle <folder>]`, `--fork-hud-steps <frames>… [--paddle <folder>]`: this copy's own
+    // overlays on Xbox (fork/hud.rs) on saved frames (a folder's, or files): what's read, and what each pass costs
+    for (flag, steps) in [("--fork-hud", false), ("--fork-hud-steps", true)] {
+        if args.iter().any(|a| a == flag) {
+            let files = frame_files(args.iter().skip_while(|a| *a != flag).skip(1).take_while(|a| !a.starts_with("--")));
+            if files.is_empty() {
+                eprintln!("usage: {flag} <frame.png|jpg|folder>... [--paddle <folder>]");
+                return Some(2);
+            }
+            if let Some(dir) = opt("--paddle") {
+                start_page_reader(Path::new(&dir));
+            }
+            return Some(finish(if steps { hud_steps(&files) } else { hud_probe(&files) }));
+        }
+    }
     let source = opt("--replay-video").map(Source::Video).or_else(|| opt("--replay-frames").map(|t| Source::Frames(PathBuf::from(t))));
     if let Some(source) = source {
         let sets = match settings_given(args) {
@@ -1461,6 +1476,103 @@ fn read_lines(ocr: &Ocr, cfg: &Config, area: &config::Area, frame: &[u8], w: u32
     }
     let text = join(&words);
     if letters(&text) && ocr::looks_like_words(&text) { vec![text] } else { Vec::new() }
+}
+
+/// The frames named (`.png`/`.jpg` files, and those in the folders named, sorted by name).
+fn frame_files<'a>(args: impl Iterator<Item = &'a String>) -> Vec<PathBuf> {
+    let pic = |p: &Path| p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("png") || e.eq_ignore_ascii_case("jpg"));
+    let mut out = Vec::new();
+    for a in args {
+        let p = PathBuf::from(a);
+        if p.is_dir() {
+            let mut inside: Vec<PathBuf> = std::fs::read_dir(&p).map(|d| d.filter_map(|e| e.ok().map(|e| e.path())).filter(|f| pic(f)).collect()).unwrap_or_default();
+            inside.sort();
+            out.extend(inside);
+        } else if pic(&p) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// A saved frame as the capture gives it.
+fn frame_of(file: &Path) -> anyhow::Result<FrameData> {
+    let img = image::open(file)?.to_rgba8();
+    let (w, h) = img.dimensions();
+    Ok(FrameData { w, h, rgba: img.into_raw(), seq: 1 })
+}
+
+/// `--fork-hud <frames>…`: this copy's overlays on Xbox (fork/hud.rs) on saved frames, as the reader reads them with
+/// their switches on: the bottom right's buttons and their prompts, a vehicle's card, the prompts in the scene.
+fn hud_probe(files: &[PathBuf]) -> anyhow::Result<()> {
+    use vi_translator_core::fork::{hud, xbox_pages};
+    xbox_pages::set_switch(true);
+    xbox_pages::follow("xbox:probe");
+    Ocr::init_thread();
+    let ocr = Ocr::new()?;
+    for file in files {
+        let f = frame_of(file)?;
+        let t = Instant::now();
+        let (buttons, prompts, card) = hud::read_frame(&f, &ocr);
+        let bottom_ms = t.elapsed().as_millis();
+        let t = Instant::now();
+        let (found, scene) = hud::read_scene_frame(&f, &ocr);
+        let scene_ms = t.elapsed().as_millis();
+        let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("?");
+        println!("== {name} {}x{}: {} buttons, {} prompts ({bottom_ms} ms); scene {found} found, {} read ({scene_ms} ms)", f.w, f.h, buttons.len(), prompts.len(), scene.len());
+        for p in &prompts {
+            println!("   prompt {:?} at {:?} button {:?}", p.en, p.text, p.icon);
+        }
+        if let Some(c) = card {
+            println!("   card {:?} at {:?}: {:?}", c.name, c.rect, c.rows.iter().map(|(t, v, i)| (t.as_str(), v.as_str(), i.is_some())).collect::<Vec<_>>());
+        }
+        // (`VIT_HUD_WORDS`: the words read where a card would be, over the BACK button)
+        if std::env::var_os("VIT_HUD_WORDS").is_some() {
+            if let Some(back) = prompts.iter().find(|p| p.en == "BACK") {
+                for w in hud::card_words(&f, &ocr, back.icon) {
+                    println!("   word {:?} at {:?}", w.text, w.rect);
+                }
+            }
+        }
+        for p in &scene {
+            println!("   scene {:?} at {:?} button {:?} fg {:?}", p.en, p.text, p.icon, p.fg);
+        }
+    }
+    Ok(())
+}
+
+/// `--fork-hud-steps <frames>…`: the reader's own pass over each frame ten times, 100 ms apart, both switches on: the
+/// time of each pass (the first reads; the others look, as on a still picture), and the overlays a TV is then sent.
+fn hud_steps(files: &[PathBuf]) -> anyhow::Result<()> {
+    use vi_translator_core::fork::{hud, xbox_pages};
+    xbox_pages::set_switch(true);
+    xbox_pages::follow("xbox:probe");
+    hud::set_prompts(true);
+    hud::set_vehicle(true);
+    Ocr::init_thread();
+    let ocr = Ocr::new()?;
+    let known = |en: &str| Some(format!("ar:{en}"));
+    for file in files {
+        let f = frame_of(file)?;
+        let mut times = Vec::new();
+        for _ in 0..10 {
+            let t = Instant::now();
+            hud::step(&f, &ocr, &known, &mut |_| {}, false, false, false);
+            times.push(t.elapsed().as_millis());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let mut st = json!({});
+        hud::into_state(&mut st);
+        let drawn: Vec<String> = st["fork_hud"]
+            .as_array()
+            .map(|a| a.iter().map(|x| format!("{}:{}", x["id"].as_str().unwrap_or(""), x["items"].as_array().map_or(x["rows"].as_array().map_or(0, |r| r.len()), |i| i.len()))).collect())
+            .unwrap_or_default();
+        let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("?");
+        println!("{name}: passes {times:?} ms; drawn {drawn:?}");
+        // (the next frame from nothing: the phone up puts them all away)
+        hud::step(&f, &ocr, &known, &mut |_| {}, true, false, false);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

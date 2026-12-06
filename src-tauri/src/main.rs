@@ -2047,7 +2047,7 @@ fn main() {
     let shared = Arc::new(Shared::default());
     // the TVs connected to show the overlays, and their keys (their own file, not the settings)
     shared.tvs.load(data_dir().join("tvs.json"));
-    // fork: the fork's switches (fork-settings.json: all off by default) and the measurement log
+    // fork: the fork's switches (fork-settings.json: off by default, but the ones that act only with another on) and the measurement log
     fork_cmds::apply(&data_dir(), &vi_translator_core::fork::settings::load(&data_dir()));
     let update: Arc<Mutex<Option<updater::Update>>> = Arc::new(Mutex::new(None));
 

@@ -3,7 +3,8 @@
 //! Everything here is new code kept out of the original files, so updates from the original app merge
 //! without conflicts; the original files only call into it from small hooks marked `// fork:`. None of
 //! it changes how the app reads, translates or shows anything unless a switch in `fork-settings.json`
-//! turns it on (all switches are off by default).
+//! turns it on (all switches are off by default, but the Xbox prompts' and the vehicle card's: on, they act only with
+//! the Xbox layer's own switch on).
 //!
 //! - `settings`: the fork's switches (`fork-settings.json` in the app's data folder);
 //! - `linelog`: the per-line measurement log (Phase 0.1): what happened to each line read, and why a
@@ -28,7 +29,9 @@
 //! - `phone_fix`: the phone on Xbox, over 2.0.3's own (read whole): "BACK" alone a phone only of a light shaped like a
 //!   phone's screen; a message's notice as narrow as its words; a map pin's card under the chat's bar; the chat's
 //!   picture and name on the TV, its bubbles clear of the dialogue and whole (with web/common.js);
-//! - `hud`: this copy's own overlays on Xbox beside the subtitles (the game's interaction prompts at the bottom right);
+//! - `hud`: this copy's own overlays on Xbox beside the subtitles: the prompts in the scene ("Ⓨ ⋮ FRIDGE"), a
+//!   vehicle's card (dark or light, one row or several, each of its pages), and the bottom right's prompts as 1.6.5 read
+//!   them, drawn only when the buttons page shows none;
 //! - `contain`: this copy's parts on the reading's path held apart from it (a fault in one turns that part off for the
 //!   session, logged; the original's reading goes on);
 //! - `xbox_icons`: Xbox's button icons as the game draws them (a light shape in a black outline: a disc, a held one's
@@ -41,6 +44,7 @@ pub mod advise;
 pub mod contain;
 pub mod cpu;
 pub mod evidence;
+pub mod hud;
 pub mod linelog;
 pub mod page_keep;
 pub mod phone_fix;

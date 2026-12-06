@@ -92,6 +92,153 @@
           areasEl.appendChild(bt);
           AS.renderButtons(bt, state.buttons, state.profile_opts);
         }
+        // fork: this copy's own overlays on an Xbox (fork/hud.rs): the prompts in the scene, a vehicle's card, and the bottom
+        // right's prompts when the buttons page above shows none — each beside the game's own, with the subtitles
+        if (!state.screen && Array.isArray(state.fork_hud)) forkHud(state.fork_hud, W, H, state.profile_opts || {});
+      }
+
+      // fork: this copy's overlays (fork/hud.rs), each kind in a layer of its own (`data-fork`): one that can't be drawn is
+      // left out, the rest drawn as ever. (No object spread or arrow functions here: the TVs' old browsers draw this page too.)
+      function forkHud(list, W, H, opts) {
+        list.forEach(function (L) {
+          const el = document.createElement("div");
+          Object.assign(el.style, { position: "absolute", left: "0", top: "0", width: W + "px", height: H + "px" });
+          el.setAttribute("data-fork", L.fork_kind || "prompts");
+          areasEl.appendChild(el);
+          try {
+            if (L.fork_kind === "vehicle") forkVehicle(el, L, W, H, opts);
+            else if (L.fork_kind === "scene") forkScene(el, L, W, H, opts);
+            else AS.renderButtons(el, L, opts);
+          } catch (e) {
+            el.parentNode.removeChild(el);
+          }
+        });
+        forkMakeWay(H);
+        window.forkHudDrawn = forkHudSaid();
+      }
+
+      // fork: the dialogue first — this copy's overlays out of the way of the original's text (a subtitle, a help line, the
+      // phone, the buttons page): the vehicle's card moved up above the line it meets (left out if there's no room); a
+      // prompt's Arabic, at the bottom right or in the scene, that meets a line or the card left out (the game's own
+      // prompt is there in English)
+      function forkMakeWay(H) {
+        const texty = function (e) { return Array.prototype.some.call(e.childNodes, function (n) { return n.nodeType === 3 && n.textContent.trim(); }); };
+        const meets = function (r, b) { return Math.min(r.right, b.right) - Math.max(r.left, b.left) > 1 && Math.min(r.bottom, b.bottom) - Math.max(r.top, b.top) > 1; };
+        // (the lines, and whatever else of the original's is drawn: its words where they are — each line's own box, not its
+        // element's, which can be lower than a speaker's name in it — and its pictures, an icon in a help line. Not the
+        // covers it paints over the game's English as a line comes: a prompt there stays till its line is up, then gives
+        // way to it. The phone's: none of these are drawn while it's up)
+        // (Element.closest: not in the old browsers')
+        const inFork = function (e) { for (; e && e !== areasEl; e = e.parentElement) if (e.hasAttribute("data-fork")) return true; return false; };
+        const lines = [];
+        const add = function (r) { if (r.width && r.height) lines.push(r); };
+        Array.prototype.forEach.call(areasEl.querySelectorAll("*"), function (e) {
+          if (inFork(e)) return;
+          if (e.tagName === "IMG") return add(e.getBoundingClientRect());
+          Array.prototype.forEach.call(e.childNodes, function (n) {
+            if (n.nodeType !== 3 || !n.textContent.trim()) return;
+            const range = document.createRange();
+            range.selectNodeContents(n);
+            Array.prototype.forEach.call(range.getClientRects(), add);
+          });
+        });
+        const card = areasEl.querySelector('[data-fork="vehicle"] > div');
+        if (card) {
+          const r = card.getBoundingClientRect();
+          const met = lines.filter(function (b) { return meets(r, b); });
+          if (met.length) {
+            const up = r.bottom - Math.min.apply(null, met.map(function (b) { return b.top; })) + H * 0.01;
+            if (r.top - up >= 0) card.style.top = parseFloat(card.style.top) - up + "px";
+            const now = card.getBoundingClientRect();
+            if (r.top - up < 0 || lines.some(function (b) { return meets(now, b); })) card.style.visibility = "hidden";
+          }
+        }
+        const cardBox = card && card.style.visibility !== "hidden" ? [card.getBoundingClientRect()] : [];
+        Array.prototype.forEach.call(areasEl.querySelectorAll('[data-fork="prompts"] *, [data-fork="scene"] *'), function (t) {
+          if (!texty(t)) return;
+          const r = t.getBoundingClientRect();
+          if (lines.concat(cardBox).some(function (b) { return meets(r, b); })) (t.parentElement && !t.parentElement.hasAttribute("data-fork") ? t.parentElement : t).style.visibility = "hidden";
+        });
+      }
+
+      // fork: (measurement log) what of this copy's overlays the TV drew: each kind's words shown, of those drawn
+      // ("scene:1/1,vehicle:9/9"), said back with the page's word that it drew the state
+      function forkHudSaid() {
+        return Array.prototype.map.call(areasEl.querySelectorAll("[data-fork]"), function (root) {
+          const words = Array.prototype.filter.call(root.querySelectorAll("*"), function (e) {
+            return Array.prototype.some.call(e.childNodes, function (n) { return n.nodeType === 3 && n.textContent.trim(); });
+          });
+          const shown = words.filter(function (e) { return e.getBoundingClientRect().width && getComputedStyle(e).visibility !== "hidden"; });
+          return root.getAttribute("data-fork") + ":" + shown.length + "/" + words.length;
+        }).join(",");
+      }
+
+      // fork: a vehicle's card (this copy's fork/hud.rs), drawn again just left of the game's, as the game draws it: its
+      // name as the game writes it, each row's title and value translated, the value's coloured icon with it. Drawn
+      // once a row is translated.
+      function forkVehicle(root, L, W, H, opts) {
+        const rows = (L.rows || []).filter(function (r) { return r.ar || r.value_ar; });
+        if (!rows.length || !L.rect) return;
+        const r = L.rect, n = (L.rows || []).length;
+        const rowH = (r.h * H) / (n + 1.6), fs = Math.max(10, rowH * 0.5), pad = H * 0.012;
+        const font = '"' + (opts.title_font || opts.text_font || "sans-serif") + '", sans-serif';
+        const card = document.createElement("div");
+        Object.assign(card.style, {
+          position: "absolute", top: r.y * H + "px", right: W - r.x * W + pad + "px", width: r.w * W + "px",
+          background: "rgba(36, 36, 44, 0.86)", borderRadius: H * 0.004 + "px", direction: "rtl", color: "#ffffff",
+          fontFamily: font, fontWeight: "700", fontSize: fs + "px", lineHeight: "1.2", overflow: "hidden",
+        });
+        const head = document.createElement("div");
+        Object.assign(head.style, { background: "rgba(84, 88, 118, 0.92)", padding: pad + "px", direction: "ltr", textAlign: "left", minHeight: rowH * 1.2 + "px" });
+        head.textContent = L.name || "";
+        card.appendChild(head);
+        (L.rows || []).forEach(function (x, i) {
+          const row = document.createElement("div");
+          Object.assign(row.style, { display: "flex", alignItems: "center", justifyContent: "space-between", padding: pad * 0.6 + "px " + pad + "px",
+            borderTop: i ? "1px solid rgba(255, 255, 255, 0.35)" : "none", minHeight: rowH * 0.8 + "px", gap: pad * 1.5 + "px" });
+          const t = document.createElement("span");
+          // (the title whole, a long value wrapping beside it: never touching)
+          Object.assign(t.style, { flexShrink: "0" });
+          t.textContent = x.ar || x.en;
+          const v = document.createElement("span");
+          Object.assign(v.style, { display: "flex", alignItems: "center", gap: pad * 0.6 + "px" });
+          const vt = document.createElement("span");
+          vt.textContent = x.value_ar || x.value_en;
+          v.appendChild(vt);
+          if (x.icon) {
+            const img = document.createElement("img");
+            img.src = x.icon;
+            Object.assign(img.style, { height: rowH * 0.7 + "px", width: rowH * 0.7 + "px", objectFit: "contain", display: "block" });
+            v.appendChild(img);
+          }
+          row.appendChild(t);
+          row.appendChild(v);
+          card.appendChild(row);
+        });
+        root.appendChild(card);
+      }
+
+      // fork: the prompts in the scene (this copy's fork/hud.rs: "Ⓨ ⋮ FRIDGE" over a fridge, a coffee machine, a shower):
+      // each one's Arabic just right of the game's words, about as tall, in their colour with a black outline; left of its
+      // button when there's no room on the right
+      function forkScene(root, L, W, H, opts) {
+        const font = '"' + (opts.text_font || "sans-serif") + '", sans-serif';
+        (L.items || []).forEach(function (it) {
+          if (!it.ar || !it.text_rect) return;
+          const t = it.text_rect, ic = it.icon_rect || t;
+          const fs = Math.max(12, t.h * H * 1.3), d = Math.max(1, fs * 0.06).toFixed(1), gap = H * 0.008;
+          const el = document.createElement("div");
+          el.textContent = it.ar;
+          Object.assign(el.style, {
+            position: "absolute", left: "0", top: "0", whiteSpace: "nowrap", direction: "rtl", color: it.fg || "#ffffff",
+            fontFamily: font, fontWeight: "700", fontSize: fs + "px", lineHeight: "1.15",
+            textShadow: [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]].map(function (p) { return p[0] * d + "px " + p[1] * d + "px 0 #000"; }).join(", "),
+          });
+          root.appendChild(el);
+          const b = el.getBoundingClientRect(), right = (t.x + t.w) * W + gap;
+          el.style.left = (right + b.width <= W - gap ? right : Math.max(gap, ic.x * W - gap - b.width)) + "px";
+          el.style.top = Math.max(0, (t.y + t.h / 2) * H - b.height / 2) + "px";
+        });
       }
 
       // A request the network dropped without a word (Wi-Fi) would wait forever and the page would stop:
@@ -122,6 +269,7 @@
             if (r.headers.get("X-Ack") === "1") forkDrawing = version; // fork: (measurement log)
             const forkT0 = performance.now(); // fork: (measurement log: the drawing's own time)
             window.forkPhoneFit = null; // fork: (measurement log: how a phone's bubbles were fitted, if one is drawn — web/common.js forkPhoneMakeWay)
+            window.forkHudDrawn = null; // fork: (measurement log: what of this copy's overlays were drawn, if any — forkHudSaid)
             AS.setLang(state.lang);
             draw();
             forkDrawing = null; // fork: (drawn)
@@ -132,9 +280,10 @@
               const drawn = version;
               const forkFit = window.forkPhoneFit; // fork: (the phone's bubbles: their letters' size, 2.0.3's first and the clear one, the column's height and width to as put)
               const forkPhone = forkFit ? `&phone=${[forkFit.fs, forkFit.first, forkFit.clear].map((v) => v.toFixed(1)).concat([forkFit.tall, forkFit.wide].map((v) => v.toFixed(2))).join(",")}` : ""; // fork
+              const forkHudNow = window.forkHudDrawn ? `&hud=${encodeURIComponent(window.forkHudDrawn)}` : ""; // fork: (this copy's overlays drawn, forkHudSaid)
               requestAnimationFrame(() => requestAnimationFrame(() => {
                 const ms = Math.round(performance.now() - arrived);
-                fetch(`tv/drawn?t=${encodeURIComponent(key)}&h=${encodeURIComponent(drawn)}&draw=${ms}&js=${forkJs}${forkPhone}`, { cache: "no-store" }).catch(() => {}); // fork
+                fetch(`tv/drawn?t=${encodeURIComponent(key)}&h=${encodeURIComponent(drawn)}&draw=${ms}&js=${forkJs}${forkPhone}${forkHudNow}`, { cache: "no-store" }).catch(() => {}); // fork
               }));
             }
             if (restarted) location.reload();

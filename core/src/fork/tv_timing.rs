@@ -137,8 +137,10 @@ pub fn drawn(token: &str, version: &str, draw_ms: u64) {
 /// drawn, and why). And `phone`, with a phone's bubbles drawn (this copy's fitting, web/common.js `forkPhoneMakeWay`):
 /// "fs,first,clear,tall,wide" — their letters' size in the page's pixels, 2.0.3's first one, the smallest still clear;
 /// the column's height and width to as 2.0.3 put it (`tv_phone_fit`, `under_clear` when the letters went smaller than
-/// clear: all the phone's messages are in, whatever their size).
-pub fn drawn_said(token: &str, version: &str, draw: &str, js: &str, error: &str, phone: &str) {
+/// clear: all the phone's messages are in, whatever their size). And `hud`, with this copy's own overlays in the state
+/// (fork/hud.rs, the page's `forkHudSaid`): "kind:shown/sent,…" — each kind's words the TV drew, of those it was sent
+/// (the others gave way to the dialogue): `tv_hud_drawn`.
+pub fn drawn_said(token: &str, version: &str, draw: &str, js: &str, error: &str, phone: &str, hud: &str) {
     if !linelog::on() {
         return;
     }
@@ -160,6 +162,29 @@ pub fn drawn_said(token: &str, version: &str, draw: &str, js: &str, error: &str,
         e["under_clear"] = json!(fit[0] < fit[2] - 0.05);
         linelog::emit("tv_phone_fit", e);
     }
+    if let Some(kinds) = hud_drawn(hud) {
+        linelog::emit("tv_hud_drawn", json!({ "tv": tv_tag(token), "version": version, "drawn": kinds }));
+    }
+}
+
+/// The TV page's "kind:shown/sent,…" (`drawn_said`): each overlay kind (a word, at most 16 letters) with two counts, or
+/// none of it.
+fn hud_drawn(v: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let v = decoded(v);
+    if v.is_empty() {
+        return None;
+    }
+    let mut out = serde_json::Map::new();
+    for part in v.split(',') {
+        let (kind, counts) = part.split_once(':')?;
+        let (shown, sent) = counts.split_once('/')?;
+        let (shown, sent) = (shown.trim().parse::<u32>().ok()?, sent.trim().parse::<u32>().ok()?);
+        if kind.is_empty() || kind.len() > 16 || !kind.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || shown > sent {
+            return None;
+        }
+        out.insert(kind.to_string(), json!([shown, sent]));
+    }
+    Some(out)
 }
 
 /// The TV page's "fs,first,clear,tall,wide" (`drawn_said`): five numbers, none less than nothing, or none of it.
@@ -226,12 +251,16 @@ mod tests {
         linelog::set_collector(Some(collected.clone()));
         // a state sent (its size said), drawn with its drawing's own time, another that failed to draw
         for_tv("fork-key-diag", || sent_with("fork-key-diag", "v1", serde_json::Map::new(), false, Some(4321)));
-        drawn_said("fork-key-diag", "v1", "35", "12", "", "");
-        drawn_said("fork-key-diag", "v2", "", "", "TypeError%3A%20x%20is%20undefined", "");
+        drawn_said("fork-key-diag", "v1", "35", "12", "", "", "");
+        drawn_said("fork-key-diag", "v2", "", "", "TypeError%3A%20x%20is%20undefined", "", "");
         // a phone's bubbles drawn: fitted at 2.0.3's first size; and a long chat, its letters smaller than clear
-        drawn_said("fork-key-diag", "v3", "30", "9", "", "26.8,26.8,22.2,1.00,1.00");
-        drawn_said("fork-key-diag", "v4", "31", "10", "", "18.5%2C26.8%2C22.2%2C1.10%2C1.60");
-        drawn_said("fork-key-diag", "v5", "32", "11", "", "26.8,x,22.2,1,1");
+        drawn_said("fork-key-diag", "v3", "30", "9", "", "26.8,26.8,22.2,1.00,1.00", "");
+        drawn_said("fork-key-diag", "v4", "31", "10", "", "18.5%2C26.8%2C22.2%2C1.10%2C1.60", "");
+        drawn_said("fork-key-diag", "v5", "32", "11", "", "26.8,x,22.2,1,1", "");
+        // this copy's overlays drawn: the scene's prompt and the card shown, one bottom-right prompt of two gave way;
+        // and a report that isn't one
+        drawn_said("fork-key-diag", "v6", "33", "12", "", "", "scene%3A1%2F1%2Cvehicle%3A9%2F9%2Cprompts%3A1%2F2");
+        drawn_said("fork-key-diag", "v7", "33", "12", "", "", "scene:2/1");
         // the TV's next request long after its last answer: a gap
         LAST_ANSWER.lock().unwrap().iter_mut().filter(|(t, _)| *t == tv_tag("fork-key-diag")).for_each(|(_, at)| *at -= TV_GAP_MS + 500);
         for_tv("fork-key-diag", || ());
@@ -250,6 +279,10 @@ mod tests {
         assert_eq!((fits[0]["version"].as_str(), fits[0]["fs"].as_f64(), fits[0]["under_clear"].as_bool()), (Some("v3"), Some(26.8), Some(false)));
         assert_eq!((fits[1]["fs"].as_f64(), fits[1]["clear"].as_f64(), fits[1]["wide"].as_f64(), fits[1]["under_clear"].as_bool()), (Some(18.5), Some(22.2), Some(1.6), Some(true)));
         assert!(phone_fit("1,2,3,4").is_none() && phone_fit("1,2,3,4,-5").is_none() && phone_fit("").is_none());
+        let hud: Vec<&Value> = v.iter().filter(|e| e["ev"] == "tv_hud_drawn").collect();
+        assert_eq!(hud.len(), 1, "{hud:?}");
+        assert_eq!((hud[0]["version"].as_str(), &hud[0]["drawn"]), (Some("v6"), &json!({ "scene": [1, 1], "vehicle": [9, 9], "prompts": [1, 2] })));
+        assert!(hud_drawn("").is_none() && hud_drawn("scene:1").is_none() && hud_drawn("a b:1/1").is_none());
         let err = v.iter().find(|e| e["ev"] == "tv_draw_error").expect("the fault");
         assert_eq!((err["tv"].as_str(), err["version"].as_str(), err["error"].as_str()), (Some(tag.as_str()), Some("v2"), Some("TypeError: x is undefined")));
         let gaps: Vec<&Value> = v.iter().filter(|e| e["ev"] == "tv_gap").collect();

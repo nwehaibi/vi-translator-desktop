@@ -1626,6 +1626,8 @@ impl Reader {
                         }
                     };
                     alongside_pages(ctx, &c, pages.as_ref(), frame, ocr, own, &cache, &mut ask);
+                    // fork: on an Xbox, this copy's own overlays: the prompts in the scene, a vehicle's card, the bottom right's prompts the buttons page missed (fork/hud.rs)
+                    crate::fork::hud::step(frame, ocr, &|en: &str| crate::fork::hud::known_word(en, &cache, &ctx.memory), &mut ask, ctx.live.phone_active.load(std::sync::atomic::Ordering::Relaxed), screen.is_some(), ctx.live.buttons_active.load(std::sync::atomic::Ordering::Relaxed));
                 }
                 if screen.is_some() {
                     // (a page up and the phone in the hand too — a chat with a map pin picked shows the game's button

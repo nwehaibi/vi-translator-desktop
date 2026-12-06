@@ -10,8 +10,13 @@
 // the chat's header drawn whole (its name and picture, or its name alone), no bubble meeting the line or cut off; chats
 // twice and three times as long as their column drawn whole, none left out, their latest message in, twice over in
 // letters still clear; and each phone's fit said back with the state (`phone=` in `tv/drawn`, the log on).
-// At 1920 × 1080 and 1280 × 720. Nothing here comes from the user's sessions: the words are made up. (This copy's own
-// overlays — the prompts, the vehicle's card — come back with their phases, with their checks here.)
+// And (phase 4) this copy's own overlays on an Xbox (`fork_hud`): a prompt in the scene drawn just right of the game's word
+// (left of its button at the right edge), hidden where it would meet the subtitles' words; a vehicle's card just left of
+// the game's, whole, its icons in, moved up above the subtitles' words it meets and left out with no room above; the bottom
+// right's prompts as the buttons page draws its own, drawn beside a short subtitle (its words only where they are) and
+// hidden under a long one's words; all at once with the buttons page up, none over another or the page; none with a page
+// up; and what was drawn said back (`hud=` in `tv/drawn`).
+// At 1920 × 1080 and 1280 × 720. Nothing here comes from the user's sessions: the words are made up.
 //
 //   NODE_PATH=$(npm root -g) node .fork/tests/tv-render.cjs <state.json> [<screenshots dir>]
 //   (TV_PAGE=legacy: the page for old TVs' browsers, web/legacy/tv.html)
@@ -220,8 +225,211 @@ async function main() {
     }
     const p2 = longs[1].p;
     if (shots) await page.screenshot({ path: path.join(shots, `tv-phone-${W}.png`) });
+    // 6. this copy's overlays on an Xbox (phase 4: fork/hud.rs, `fork_hud` in the state) — the prompts in the scene, a
+    // vehicle's card, the bottom right's prompts when the buttons page shows none: each where it belongs beside the game's
+    // own, right to left and on the screen; out of the way of the original's text (a prompt meeting a line hidden, the card
+    // moved up above the line it meets, left out with no room above); none over another or the buttons page; none while a
+    // page is up; and what was drawn said back (`hud=` in `tv/drawn`, the log on)
+    const overlays = () =>
+      page.evaluate(() => {
+        const texty = (e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+        const seen = (e) => getComputedStyle(e).visibility !== "hidden" && e.getBoundingClientRect().width > 0;
+        const box = (e) => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; };
+        const of = (kind) => [...document.querySelectorAll(`[data-fork="${kind}"] *`)].filter(texty).map((e) => ({ text: e.textContent.trim(), shown: seen(e), box: box(e), rtl: getComputedStyle(e).direction === "rtl" }));
+        const card = document.querySelector('[data-fork="vehicle"] > div');
+        // (the original's words where they are drawn — each line's own box — and its pictures)
+        const rects = (e) => { const r = document.createRange(); r.selectNodeContents(e); return [...r.getClientRects()].filter((q) => q.width && q.height).map((q) => ({ l: q.left, t: q.top, r: q.right, b: q.bottom })); };
+        const theirs = [];
+        for (const e of document.querySelectorAll("#areas *")) {
+          if (e.closest("[data-fork]") || !seen(e)) continue;
+          if (e.tagName === "IMG") theirs.push({ text: e.tagName, box: box(e) });
+          else for (const n of e.childNodes) if (n.nodeType === 3 && n.textContent.trim()) for (const q of rects(n)) theirs.push({ text: n.textContent.trim().slice(0, 16), box: q });
+        }
+        // (the subtitles' words, all their lines: the line the speaker's name starts)
+        const said = [...document.querySelectorAll("#areas *")].find((e) => texty(e) && !e.closest("[data-fork]") && e.textContent.trim().startsWith("المتحدث"));
+        const sub = said ? rects(said).reduce((u, q) => (u ? { l: Math.min(u.l, q.l), t: Math.min(u.t, q.t), r: Math.max(u.r, q.r), b: Math.max(u.b, q.b) } : q), null) : null;
+        return {
+          layers: document.querySelectorAll("[data-fork]").length,
+          scene: of("scene"), prompts: of("prompts"), vehicle: of("vehicle"), theirs, sub,
+          card: card ? { box: box(card), shown: seen(card), rtl: getComputedStyle(card).direction === "rtl", imgs: card.querySelectorAll("img").length } : null,
+        };
+      });
+    const meets = (a, b) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > 1 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 1;
+    const onScreen = (b) => b.l >= -1 && b.t >= -1 && b.r <= W + 1 && b.b <= H + 1;
+    const hudOf = (v) => { const q = saidFor(v).find((x) => x.hud !== undefined); return q ? q.hud : null; };
+    const hudded = (list, s = lines()) => { s.fork_hud = list; return s; };
+    const scene = (ar, x, y, icon) => ({ fork_kind: "scene", id: "fork_scene", items: [{ en: "LOREM", ar, text_rect: { x, y, w: 0.04, h: 0.02 }, icon_rect: icon || { x: x - 0.025, y: y - 0.005, w: 0.02, h: 0.03 }, fg: "#ffffff" }] });
+    const ROWS = [["LOREM", "لوريم", "IPSUM DOLOR", "إيبسوم دولور", true], ["SIT", "سيت", "AMET", "أميت", false], ["CONSECTETUR", "كونسيكتيتور", "2", "2", false], ["ADIPISCING", "أديبيسينغ", "4", "4", false], ["ELIT SED", "إليت سيد", "TEMPOR", "تيمبور", true]];
+    const vehicle = (rect) => ({ fork_kind: "vehicle", id: "fork_vehicle", name: "LOREM IPSUM", rect, rows: ROWS.map(([en, ar, value_en, value_ar, icon]) => ({ en, ar, value_en, value_ar, icon: icon ? PNG : null })) });
+    const CARD_TEXTS = 1 + 2 * ROWS.length, CARD_ICONS = ROWS.filter((r) => r[4]).length, pad = H * 0.012, gap = H * 0.008;
+    const hudFails = (what, o, list) => { if (list.length) fails.push(`${W}×${H} (overlays: ${what}) ${list.join("; ")}: ${JSON.stringify(o)}`); };
+    // (a) a prompt in the scene, clear of the lines: its Arabic just right of the game's word, level with it
+    const va = await show(hudded([scene("لوريم", 0.45, 0.35)]));
+    const oa = await overlays();
+    await page.waitForTimeout(300);
+    const sa = oa.scene[0];
+    const line = oa.sub;
+    hudFails("a prompt in the scene", oa, [
+      !sa || !sa.shown ? "not drawn" : "",
+      sa && (sa.box.l < 0.49 * W - 1 || sa.box.l > 0.49 * W + gap + 2) ? `not just right of the game's word (left ${sa.box.l.toFixed(1)}, the word's right ${(0.49 * W).toFixed(1)})` : "",
+      sa && Math.abs((sa.box.t + sa.box.b) / 2 - 0.36 * H) > 2 ? "not level with the game's word" : "",
+      sa && !sa.rtl ? "not right to left" : "",
+      sa && !onScreen(sa.box) ? "off the screen" : "",
+      sa && oa.theirs.some((t) => meets(sa.box, t.box)) ? "meeting a line" : "",
+      hudOf(va) !== "scene:1/1" ? `said back as ${hudOf(va)}` : "",
+      !line ? "(the subtitles' line not found)" : "",
+    ].filter(Boolean));
+    // (a2) where 2.0.3 paints its cover over the game's English as a line comes (no Arabic yet: the original's subtitles
+    // reader took the prompt's words for a line, as in the kitchen): the prompt still drawn — it gives way to the line
+    // once that's up (the server leaves it out then: fork/hud.rs), no moment with neither
+    const cov = hudded([{ fork_kind: "scene", id: "fork_scene", items: [{ en: "LOREM", ar: "لوريم", text_rect: { x: 0.5742, y: 0.8368, w: 0.0723, h: 0.0174 }, icon_rect: { x: 0.507, y: 0.825, w: 0.06, h: 0.041 }, fg: "#ffffff" }] }]);
+    cov.shown = {};
+    // (the game's profile drawing its cover over the game's own words, as the user's does)
+    cov.profile_opts = Object.assign({}, base.profile_opts, { more: Object.assign({}, (base.profile_opts || {}).more, { translation_cover: true }) });
+    cov.covers = { subtitles: { game_box: [0.5668, 0.8042, 0.0871, 0.0576], text_box: [0.5742, 0.8368, 0.0727, 0.0181], line_h: 0.0181, seq: 0 } };
+    const vcov = await show(cov);
+    const ocov = await overlays();
+    const bands = await page.evaluate(() => document.querySelectorAll("#areas .band").length);
+    await page.waitForTimeout(300);
+    hudFails("a prompt in the scene where 2.0.3 paints its cover", ocov, [
+      !bands ? "(the cover not drawn)" : "",
+      !ocov.scene[0] || !ocov.scene[0].shown ? "hidden" : "",
+      hudOf(vcov) !== "scene:1/1" ? `said back as ${hudOf(vcov)}` : "",
+    ].filter(Boolean));
+    // (b) at the right edge: left of its button instead
+    const vb = await show(hudded([scene("لوريم إيبسوم", 0.955, 0.35, { x: 0.93, y: 0.345, w: 0.02, h: 0.03 })]));
+    const ob = await overlays();
+    const sb = ob.scene[0];
+    hudFails("a prompt in the scene at the right edge", ob, [
+      !sb || !sb.shown ? "not drawn" : "",
+      sb && sb.box.r > 0.93 * W - gap + 1 ? "not left of its button" : "",
+      sb && !onScreen(sb.box) ? "off the screen" : "",
+    ].filter(Boolean));
+    // (c) a prompt whose Arabic would meet the subtitles' line: hidden (the game's own is there in English), said so
+    let vc = "";
+    if (line) {
+      vc = await show(hudded([scene("لوريم", (line.l + line.r) / 2 / W - 0.05, (line.t + line.b) / 2 / H - 0.01)]));
+      const oc = await overlays();
+      await page.waitForTimeout(300);
+      hudFails("a prompt in the scene over the subtitles' line", oc, [
+        oc.scene.length !== 1 || oc.scene[0].shown ? "not hidden" : "",
+        hudOf(vc) !== "scene:0/1" ? `said back as ${hudOf(vc)}` : "",
+      ].filter(Boolean));
+    }
+    // (d) a vehicle's card, nothing under it: just left of the game's, level with it, whole, right to left, its icons in
+    const rect = { x: 0.766, y: 0.3, w: 0.217, h: 0.3 };
+    const noLines = lines();
+    noLines.shown = {};
+    const vd = await show(hudded([vehicle(rect)], noLines));
+    const od = await overlays();
+    await page.waitForTimeout(300);
+    const cd = od.card;
+    hudFails("a vehicle's card", od, [
+      !cd || !cd.shown ? "not drawn" : "",
+      cd && Math.abs(cd.box.r - (rect.x * W - pad)) > 2 ? `not just left of the game's (right ${cd.box.r.toFixed(1)}, the game's left ${(rect.x * W).toFixed(1)})` : "",
+      cd && Math.abs(cd.box.t - rect.y * H) > 2 ? "not level with the game's" : "",
+      cd && !cd.rtl ? "not right to left" : "",
+      cd && !onScreen(cd.box) ? "off the screen" : "",
+      cd && cd.imgs !== CARD_ICONS ? `${cd.imgs} icons of ${CARD_ICONS}` : "",
+      od.vehicle.length !== CARD_TEXTS || od.vehicle.some((t) => !t.shown) ? `${od.vehicle.filter((t) => t.shown).length} of its ${CARD_TEXTS} words shown` : "",
+      hudOf(vd) !== `vehicle:${CARD_TEXTS}/${CARD_TEXTS}` ? `said back as ${hudOf(vd)}` : "",
+    ].filter(Boolean));
+    // (e) the card over the subtitles' line, room above it: moved up above the line, whole and on the screen; (f) no room
+    // above: left out, said so
+    let ve = "", vf = "", oe = null;
+    if (line) {
+      const at = { x: ((line.l + line.r) / 2 + 0.1 * W + pad) / W, w: 0.217, h: 0.3 };
+      const sub = lines();
+      delete sub.shown.help;
+      ve = await show(hudded([vehicle(Object.assign({ y: line.t / H - 0.2 }, at))], sub));
+      oe = await overlays();
+      const ce = oe.card;
+      hudFails("a vehicle's card over the subtitles' line", oe, [
+        !ce || !ce.shown ? "left out" : "",
+        ce && ce.box.t > (line.t / H - 0.2) * H - 1 ? "not moved up" : "",
+        ce && oe.theirs.some((t) => meets(ce.box, t.box)) ? "meeting a line" : "",
+        ce && !onScreen(ce.box) ? "off the screen" : "",
+      ].filter(Boolean));
+      const sub2 = lines();
+      delete sub2.shown.help;
+      vf = await show(hudded([vehicle(Object.assign({ y: 0.02 }, at, { h: 1 }))], sub2));
+      const of2 = await overlays();
+      await page.waitForTimeout(300);
+      hudFails("a vehicle's card over the line with no room above", of2, [
+        of2.card && of2.card.shown ? "not left out" : "",
+        hudOf(vf) !== `vehicle:0/${CARD_TEXTS}` ? `said back as ${hudOf(vf)}` : "",
+      ].filter(Boolean));
+    }
+    // (g) the bottom right's prompts, the buttons page showing none: drawn as the buttons page draws its own — the Arabic
+    // just left of the game's word; beside a short subtitle centred under it, drawn too (the line's words are where they
+    // are, the rest of its area free); under a long one's words, hidden
+    const tpl = base.fork_prompts_template, tb = tpl.buttons[0];
+    const withPrompts = (segments) => {
+      const s = lines();
+      delete s.shown.help;
+      if (segments) s.shown.subtitles.segments = segments;
+      else delete s.shown.subtitles;
+      return hudded([JSON.parse(JSON.stringify(tpl))], s);
+    };
+    const vg = await show(withPrompts(null));
+    const og = await overlays();
+    await page.waitForTimeout(300);
+    const pg = og.prompts.find((t) => t.text === tb.ar);
+    hudFails("the bottom right's prompts", og, [
+      !pg || !pg.shown ? "not drawn" : "",
+      pg && pg.box.r > tb.text_rect.x * W + 1 ? "not left of the game's word" : "",
+      pg && !pg.rtl ? "not right to left" : "",
+      pg && !onScreen(pg.box) ? "off the screen" : "",
+      hudOf(vg) !== "prompts:1/1" ? `said back as ${hudOf(vg)}` : "",
+    ].filter(Boolean));
+    const vg2 = await show(withPrompts([["المتحدث: ", "name:#c89632"], ["نعم.", null]]));
+    const og2 = await overlays();
+    await page.waitForTimeout(300);
+    const pg2 = og2.prompts.find((t) => t.text === tb.ar);
+    hudFails("the bottom right's prompts beside a short subtitle", og2, [
+      !og2.sub ? "(the subtitle not drawn)" : "",
+      !pg2 || !pg2.shown ? "hidden" : "",
+      pg2 && og2.theirs.some((t) => meets(pg2.box, t.box)) ? "meeting a line" : "",
+      hudOf(vg2) !== "prompts:1/1" ? `said back as ${hudOf(vg2)}` : "",
+    ].filter(Boolean));
+    const vg3 = await show(withPrompts([["المتحدث: ", "name:#c89632"], [LONG, null]]));
+    const og3 = await overlays();
+    await page.waitForTimeout(300);
+    const pg3 = og3.prompts.find((t) => t.text === tb.ar);
+    const under = pg3 && og3.theirs.some((t) => meets(pg3.box, t.box));
+    hudFails("the bottom right's prompts under a long subtitle's words", og3, [
+      !pg3 ? "not drawn" : "",
+      pg3 && pg3.shown && under ? "drawn over the words" : "",
+      pg3 && !under && !pg3.shown ? "hidden, though clear of the words" : "",
+      hudOf(vg3) !== `prompts:${pg3 && pg3.shown ? 1 : 0}/1` ? `said back as ${hudOf(vg3)}` : "",
+    ].filter(Boolean));
+    // (h) all at once, with the buttons page up (the server leaves out the prompts then: fork/hud.rs): none over another,
+    // the buttons page or a line
+    const all = hudded([scene("إيبسوم", 0.45, 0.35), vehicle(rect)]);
+    all.buttons = Object.assign(JSON.parse(JSON.stringify(tpl)), { id: "lorem_buttons" });
+    const vh = await show(all);
+    const oh = await overlays();
+    await page.waitForTimeout(300);
+    const ours = oh.scene.concat(oh.vehicle).filter((t) => t.shown);
+    const over = [];
+    ours.forEach((a, i) => ours.slice(i + 1).forEach((b) => { if (meets(a.box, b.box)) over.push(`${a.text} / ${b.text}`); }));
+    ours.forEach((a) => oh.theirs.forEach((b) => { if (meets(a.box, b.box)) over.push(`${a.text} / ${b.text}`); }));
+    hudFails("all at once, the buttons page up", oh, [
+      ours.length !== 1 + CARD_TEXTS ? `${ours.length} of ${1 + CARD_TEXTS} shown` : "",
+      !oh.theirs.some((t) => t.text === tb.ar) ? "the buttons page not drawn" : "",
+      over.length ? `over one another: ${over.join(", ")}` : "",
+      hudOf(vh) !== `scene:1/1,vehicle:${CARD_TEXTS}/${CARD_TEXTS}` ? `said back as ${hudOf(vh)}` : "",
+    ].filter(Boolean));
+    if (shots) await page.screenshot({ path: path.join(shots, `tv-hud-${W}.png`) });
+    // (i) a page up: none of them
+    const pagedHud = hudded([scene("لوريم", 0.45, 0.35), vehicle(rect)], paged());
+    const vi = await show(pagedHud);
+    const oi = await overlays();
+    await page.waitForTimeout(300);
+    if (oi.layers || hudOf(vi) !== null) fails.push(`${W}×${H} (overlays: a page up) drawn anyway: ${oi.layers} layers, said back as ${hudOf(vi)}`);
     if (errors.length) fails.push(`${W}×${H} page errors: ${errors.join(" | ")}`);
     console.log(`${W}×${H}: ${a.n} texts drawn (off the screen ${a.off.length}, not RTL ${a.ltr.length}); said back: lines ${d1.length} (draw ${d1[0] && d1[0].draw} ms, js ${d1[0] && d1[0].js} ms), page ${saidFor(v2).length}, fault ${d3.length}, log off ${saidFor(v4).length}`);
+    console.log(`${W}×${H}: the overlays — in the scene ${sa && sa.shown ? "drawn" : "not drawn"} at ${sa ? Math.round(sa.box.l) : "?"} px (the word's right ${Math.round(0.49 * W)}), at the right edge ${sb && sb.shown ? `left of its button (${Math.round(sb.box.r)} ≤ ${Math.round(0.93 * W - gap)})` : "not drawn"}, over the line ${hudOf(vc)}; the card ${cd && cd.shown ? `drawn (${od.vehicle.filter((t) => t.shown).length} words, ${cd.imgs} icons)` : "not drawn"}, over the line ${oe && oe.card && oe.card.shown ? `moved up to ${Math.round(oe.card.box.b)} px (the line at ${Math.round(line.t)})` : "left out"}, no room ${hudOf(vf)}; the bottom right's ${hudOf(vg)}, beside a short subtitle ${hudOf(vg2)}, under a long one's words ${hudOf(vg3)} (${under ? "under them" : "clear of them"}); all at once ${hudOf(vh)}, ${over.length} over one another; a page up ${oi.layers} layers`);
     console.log(`${W}×${H}: the phone — 2.0.3's own ${p0 && p0.drawn} bubbles; with this copy's part ${p1 && p1.drawn} (header ${p1 && p1.tag}, its name alone ${p1b && p1b.tag && !p1b.tagImg}, cut ${p1 && p1.cut}, meeting the line ${p1 && p1.meet}) at ${p1 && p1.fs.toFixed(1)} px of ${first.toFixed(1)}, clear ${clear.toFixed(1)}; long chats ${longs.map((l) => `×${l.times}: ${l.p && l.p.drawn} drawn, ${l.p && l.p.left} left out, at ${l.p && l.p.fs.toFixed(1)} px, the column ${l.f ? l.f[3].toFixed(2) : "?"} as tall and ${l.f ? l.f[4].toFixed(2) : "?"} as wide`).join("; ")}`);
     await page.close();
   }

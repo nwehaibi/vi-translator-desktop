@@ -255,7 +255,31 @@
         if (!got.some((o) => cx >= o.x && cx <= o.x + o.w && cy >= o.y && cy <= o.y + o.h)) got.push(p);
       }
     }
-    return got;
+    return faded(f, got);
+  };
+  // (a prompt the icons' search misses for a frame or two — the shower's "MOVE HANDS Ⓛ" pulses: its letters dark, then
+  // white, then its icon faded — kept, as the app keeps the whole page a frame its icons blur in: else its row went for
+  // the next read, 0.8 s on the TV. Kept while its words are still there: their dark outlines column by column, in six
+  // parts along them and in how much they change from column to column, within two fifths of what they were when it was
+  // last found (whichever of its looks that was: the app's reader skips frames while it's busy, and the dark letters have
+  // more of them); its words gone, or the wall they were on alone, dark or light, don't count. A second and a half at
+  // most, and while another prompt is still found. In order of place, the page's key the same while one is kept)
+  let XBOX_FOUND = [];
+  const inkOf = (f, w) => {
+    const c = f.profile(w, { axis: "cols", step: 1, bright: [0, 70] }) || [];
+    const parts = [0, 1, 2, 3, 4, 5].map((i) => c.slice(Math.floor((c.length * i) / 6), Math.floor((c.length * (i + 1)) / 6)).reduce((s, n) => s + n, 0));
+    let change = 0;
+    for (let i = 1; i < c.length; i++) change += Math.abs(c[i] - c[i - 1]);
+    return parts.concat(change);
+  };
+  const near = (a, b) => Math.abs(a - b) <= Math.max(Math.max(a, b) * 0.4, 6);
+  const faded = (f, got) => {
+    const now = Date.now();
+    const at = (p) => got.some((o) => Math.abs(o.x + o.w / 2 - (p.x + p.w / 2)) <= Math.max(o.w, p.w) / 2 && Math.abs(o.y + o.h / 2 - (p.y + p.h / 2)) <= Math.max(o.h, p.h) / 2);
+    const held = got.length ? XBOX_FOUND.filter((k) => !at(k.p) && now - k.at <= 1500 && k.ink[6] >= 24 && inkOf(f, k.p.words).every((n, i) => near(n, k.ink[i]))) : [];
+    XBOX_FOUND = got.map((p) => ({ p, ink: inkOf(f, p.words), at: now })).concat(held);
+    const step = Math.max(f.w * 0.01, 4);
+    return got.concat(held.map((k) => k.p)).sort((u, v) => Math.round((u.y + u.h / 2) / step) - Math.round((v.y + v.h / 2) / step) || u.x - v.x);
   };
   // (by each prompt's middle — a held button's ring and the button alone share it — and where its words start)
   const xboxKey = (f, ps) => {

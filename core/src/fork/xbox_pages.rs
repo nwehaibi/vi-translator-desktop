@@ -553,4 +553,59 @@ mod tests {
         let k = present(&with, "gta6_pause", &pill).expect("the menu");
         assert_eq!(k["kind"], "tabs", "{k}");
     }
+
+    #[test]
+    fn fork_a_prompt_whose_icon_fades_a_moment_keeps_its_row() {
+        // the buttons page's column at the bottom right (made-up words, the shower's way): "WORDS Ⓑ" over "WORDSS Ⓑ".
+        // The game fades the second one's icon a moment, its words as they were: the row kept, the page's key the same
+        // (nothing read again, nothing gone from the TV). Its words gone too: gone at once.
+        use crate::fork::xbox_icons::tests::Canvas;
+        let p = Pages::load(&with_layer(SCRIPT)).expect("the script and the layer");
+        let draw = |icon: bool, words: bool| {
+            let mut c = Canvas::new(1920, 1080, 35);
+            let end = c.word(1720, 860, 5, [205, 205, 205]);
+            c.button(end as f64 + 25.0, 869.0, [205, 205, 205]);
+            if words {
+                let end = c.word(1706, 900, 6, [205, 205, 205]);
+                if icon {
+                    c.button(end as f64 + 25.0, 909.0, [205, 205, 205]);
+                }
+            }
+            c.f
+        };
+        let key = |f: &FrameData| present(&p, "gta6_buttons", f).map(|v| v["key"].as_str().unwrap_or("").to_string());
+        let both = key(&draw(true, true)).expect("the page");
+        assert_eq!(both.split(' ').count(), 3, "two prompts: {both}");
+        assert_eq!(key(&draw(false, true)).as_deref(), Some(both.as_str()), "the icon faded");
+        assert_eq!(key(&draw(true, true)).as_deref(), Some(both.as_str()));
+        let one = key(&draw(false, false)).expect("the first prompt still there");
+        assert_eq!(one.split(' ').count(), 2, "its words gone: {one}");
+    }
+
+    #[test]
+    fn fork_a_prompt_kept_through_a_look_the_reader_skipped() {
+        // On a light wall: the second prompt found with its letters grey (the game darkens them a moment), then — the app's
+        // reader busy, the frames between skipped — its letters white and its icon faded: still the same words (their
+        // outlines where they were), the row kept. Its words gone, the wall alone: gone.
+        use crate::fork::xbox_icons::tests::Canvas;
+        let p = Pages::load(&with_layer(SCRIPT)).expect("the script and the layer");
+        let draw = |letters: [u8; 3], icon: bool, words: bool| {
+            let mut c = Canvas::new(1920, 1080, 200);
+            let end = c.word(1720, 860, 5, [235, 235, 235]);
+            c.button(end as f64 + 25.0, 869.0, [235, 235, 235]);
+            if words {
+                let end = c.word(1706, 900, 6, letters);
+                if icon {
+                    c.button(end as f64 + 25.0, 909.0, [235, 235, 235]);
+                }
+            }
+            c.f
+        };
+        let key = |f: &FrameData| present(&p, "gta6_buttons", f).map(|v| v["key"].as_str().unwrap_or("").to_string());
+        let grey = key(&draw([140, 140, 140], true, true)).expect("the page");
+        assert_eq!(grey.split(' ').count(), 3, "two prompts: {grey}");
+        assert_eq!(key(&draw([235, 235, 235], false, true)).as_deref(), Some(grey.as_str()), "white letters, the icon faded");
+        let one = key(&draw([235, 235, 235], false, false)).expect("the first prompt still there");
+        assert_eq!(one.split(' ').count(), 2, "its words gone: {one}");
+    }
 }

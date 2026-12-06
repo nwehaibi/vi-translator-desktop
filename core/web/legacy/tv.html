@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 755563b04f38777a25dac3a8d4aeaaefef4853eb38e0251d72545e3f3a42081d): don't edit by hand -->
+<!-- Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 f4cc83135430b836716941ed2b73bf6cbeecfb58321a06273141968e60e8985b): don't edit by hand -->
 <html lang="ar">
   <head>
     <meta charset="utf-8" />
@@ -140,6 +140,206 @@ function draw() {
     areasEl.appendChild(bt);
     AS.renderButtons(bt, state.buttons, state.profile_opts);
   }
+  if (!state.screen && Array.isArray(state.fork_hud)) forkHud(state.fork_hud, W, H, state.profile_opts || {});
+}
+function forkHud(list, W, H, opts) {
+  list.forEach(function (L) {
+    var el = document.createElement("div");
+    Object.assign(el.style, {
+      position: "absolute",
+      left: "0",
+      top: "0",
+      width: W + "px",
+      height: H + "px"
+    });
+    el.setAttribute("data-fork", L.fork_kind || "prompts");
+    areasEl.appendChild(el);
+    try {
+      if (L.fork_kind === "vehicle") forkVehicle(el, L, W, H, opts);else if (L.fork_kind === "scene") forkScene(el, L, W, H, opts);else AS.renderButtons(el, L, opts);
+    } catch (e) {
+      el.parentNode.removeChild(el);
+    }
+  });
+  forkMakeWay(H);
+  window.forkHudDrawn = forkHudSaid();
+}
+function forkMakeWay(H) {
+  var texty = function texty(e) {
+    return Array.prototype.some.call(e.childNodes, function (n) {
+      return n.nodeType === 3 && n.textContent.trim();
+    });
+  };
+  var meets = function meets(r, b) {
+    return Math.min(r.right, b.right) - Math.max(r.left, b.left) > 1 && Math.min(r.bottom, b.bottom) - Math.max(r.top, b.top) > 1;
+  };
+  var inFork = function inFork(e) {
+    for (; e && e !== areasEl; e = e.parentElement) if (e.hasAttribute("data-fork")) return true;
+    return false;
+  };
+  var lines = [];
+  var add = function add(r) {
+    if (r.width && r.height) lines.push(r);
+  };
+  Array.prototype.forEach.call(areasEl.querySelectorAll("*"), function (e) {
+    if (inFork(e)) return;
+    if (e.tagName === "IMG") return add(e.getBoundingClientRect());
+    Array.prototype.forEach.call(e.childNodes, function (n) {
+      if (n.nodeType !== 3 || !n.textContent.trim()) return;
+      var range = document.createRange();
+      range.selectNodeContents(n);
+      Array.prototype.forEach.call(range.getClientRects(), add);
+    });
+  });
+  var card = areasEl.querySelector('[data-fork="vehicle"] > div');
+  if (card) {
+    var r = card.getBoundingClientRect();
+    var met = lines.filter(function (b) {
+      return meets(r, b);
+    });
+    if (met.length) {
+      var up = r.bottom - Math.min.apply(null, met.map(function (b) {
+        return b.top;
+      })) + H * 0.01;
+      if (r.top - up >= 0) card.style.top = parseFloat(card.style.top) - up + "px";
+      var now = card.getBoundingClientRect();
+      if (r.top - up < 0 || lines.some(function (b) {
+        return meets(now, b);
+      })) card.style.visibility = "hidden";
+    }
+  }
+  var cardBox = card && card.style.visibility !== "hidden" ? [card.getBoundingClientRect()] : [];
+  Array.prototype.forEach.call(areasEl.querySelectorAll('[data-fork="prompts"] *, [data-fork="scene"] *'), function (t) {
+    if (!texty(t)) return;
+    var r = t.getBoundingClientRect();
+    if (lines.concat(cardBox).some(function (b) {
+      return meets(r, b);
+    })) (t.parentElement && !t.parentElement.hasAttribute("data-fork") ? t.parentElement : t).style.visibility = "hidden";
+  });
+}
+function forkHudSaid() {
+  return Array.prototype.map.call(areasEl.querySelectorAll("[data-fork]"), function (root) {
+    var words = Array.prototype.filter.call(root.querySelectorAll("*"), function (e) {
+      return Array.prototype.some.call(e.childNodes, function (n) {
+        return n.nodeType === 3 && n.textContent.trim();
+      });
+    });
+    var shown = words.filter(function (e) {
+      return e.getBoundingClientRect().width && getComputedStyle(e).visibility !== "hidden";
+    });
+    return root.getAttribute("data-fork") + ":" + shown.length + "/" + words.length;
+  }).join(",");
+}
+function forkVehicle(root, L, W, H, opts) {
+  var rows = (L.rows || []).filter(function (r) {
+    return r.ar || r.value_ar;
+  });
+  if (!rows.length || !L.rect) return;
+  var r = L.rect,
+    n = (L.rows || []).length;
+  var rowH = r.h * H / (n + 1.6),
+    fs = Math.max(10, rowH * 0.5),
+    pad = H * 0.012;
+  var font = '"' + (opts.title_font || opts.text_font || "sans-serif") + '", sans-serif';
+  var card = document.createElement("div");
+  Object.assign(card.style, {
+    position: "absolute",
+    top: r.y * H + "px",
+    right: W - r.x * W + pad + "px",
+    width: r.w * W + "px",
+    background: "rgba(36, 36, 44, 0.86)",
+    borderRadius: H * 0.004 + "px",
+    direction: "rtl",
+    color: "#ffffff",
+    fontFamily: font,
+    fontWeight: "700",
+    fontSize: fs + "px",
+    lineHeight: "1.2",
+    overflow: "hidden"
+  });
+  var head = document.createElement("div");
+  Object.assign(head.style, {
+    background: "rgba(84, 88, 118, 0.92)",
+    padding: pad + "px",
+    direction: "ltr",
+    textAlign: "left",
+    minHeight: rowH * 1.2 + "px"
+  });
+  head.textContent = L.name || "";
+  card.appendChild(head);
+  (L.rows || []).forEach(function (x, i) {
+    var row = document.createElement("div");
+    Object.assign(row.style, {
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "space-between",
+      padding: pad * 0.6 + "px " + pad + "px",
+      borderTop: i ? "1px solid rgba(255, 255, 255, 0.35)" : "none",
+      minHeight: rowH * 0.8 + "px",
+      gap: pad * 1.5 + "px"
+    });
+    var t = document.createElement("span");
+    Object.assign(t.style, {
+      flexShrink: "0"
+    });
+    t.textContent = x.ar || x.en;
+    var v = document.createElement("span");
+    Object.assign(v.style, {
+      display: "flex",
+      alignItems: "center",
+      gap: pad * 0.6 + "px"
+    });
+    var vt = document.createElement("span");
+    vt.textContent = x.value_ar || x.value_en;
+    v.appendChild(vt);
+    if (x.icon) {
+      var img = document.createElement("img");
+      img.src = x.icon;
+      Object.assign(img.style, {
+        height: rowH * 0.7 + "px",
+        width: rowH * 0.7 + "px",
+        objectFit: "contain",
+        display: "block"
+      });
+      v.appendChild(img);
+    }
+    row.appendChild(t);
+    row.appendChild(v);
+    card.appendChild(row);
+  });
+  root.appendChild(card);
+}
+function forkScene(root, L, W, H, opts) {
+  var font = '"' + (opts.text_font || "sans-serif") + '", sans-serif';
+  (L.items || []).forEach(function (it) {
+    if (!it.ar || !it.text_rect) return;
+    var t = it.text_rect,
+      ic = it.icon_rect || t;
+    var fs = Math.max(12, t.h * H * 1.3),
+      d = Math.max(1, fs * 0.06).toFixed(1),
+      gap = H * 0.008;
+    var el = document.createElement("div");
+    el.textContent = it.ar;
+    Object.assign(el.style, {
+      position: "absolute",
+      left: "0",
+      top: "0",
+      whiteSpace: "nowrap",
+      direction: "rtl",
+      color: it.fg || "#ffffff",
+      fontFamily: font,
+      fontWeight: "700",
+      fontSize: fs + "px",
+      lineHeight: "1.15",
+      textShadow: [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]].map(function (p) {
+        return p[0] * d + "px " + p[1] * d + "px 0 #000";
+      }).join(", ")
+    });
+    root.appendChild(el);
+    var b = el.getBoundingClientRect(),
+      right = (t.x + t.w) * W + gap;
+    el.style.left = (right + b.width <= W - gap ? right : Math.max(gap, ic.x * W - gap - b.width)) + "px";
+    el.style.top = Math.max(0, (t.y + t.h / 2) * H - b.height / 2) + "px";
+  });
 }
 var timed = function timed(p, ms) {
   return Promise.race([p, new Promise(function (_, no) {
@@ -161,7 +361,7 @@ function poll() {
 }
 function _poll() {
   _poll = _asyncToGenerator(_regenerator().m(function _callee() {
-    var wait, forkDrawing, r, arrived, next, restarted, forkT0, forkJs, drawn, forkFit, forkPhone, _t;
+    var wait, forkDrawing, r, arrived, next, restarted, forkT0, forkJs, drawn, forkFit, forkPhone, forkHudNow, _t;
     return _regenerator().w(function (_context) {
       while (1) switch (_context.p = _context.n) {
         case 0:
@@ -191,6 +391,7 @@ function _poll() {
           if (r.headers.get("X-Ack") === "1") forkDrawing = version;
           forkT0 = performance.now();
           window.forkPhoneFit = null;
+          window.forkHudDrawn = null;
           AS.setLang(state.lang);
           draw();
           forkDrawing = null;
@@ -203,10 +404,11 @@ function _poll() {
             }).concat([forkFit.tall, forkFit.wide].map(function (v) {
               return v.toFixed(2);
             })).join(",")) : "";
+            forkHudNow = window.forkHudDrawn ? "&hud=".concat(encodeURIComponent(window.forkHudDrawn)) : "";
             requestAnimationFrame(function () {
               return requestAnimationFrame(function () {
                 var ms = Math.round(performance.now() - arrived);
-                fetch("tv/drawn?t=".concat(encodeURIComponent(key), "&h=").concat(encodeURIComponent(drawn), "&draw=").concat(ms, "&js=").concat(forkJs).concat(forkPhone), {
+                fetch("tv/drawn?t=".concat(encodeURIComponent(key), "&h=").concat(encodeURIComponent(drawn), "&draw=").concat(ms, "&js=").concat(forkJs).concat(forkPhone).concat(forkHudNow), {
                   cache: "no-store"
                 }).catch(function () {});
               });

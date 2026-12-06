@@ -180,7 +180,27 @@ pub fn tv_summary(state: &Value) -> Value {
         "screen": page_summary(&state["screen"]),
         "reason": strip(&state["reason"]),
         "phone": phone_summary(&state["phone"]),
+        // (the buttons page beside the others, the bottom right's: 2.0.3's own; and this copy's own overlays, fork/hud.rs)
+        "buttons": page_summary(&state["buttons"]),
+        "fork_hud": hud_summary(&state["fork_hud"]),
     })
+}
+
+/// This copy's own overlays as sent (fork/hud.rs, `state["fork_hud"]`), short: each one's kind and its words, English
+/// and Arabic (a card's name and rows).
+pub fn hud_summary(v: &Value) -> Value {
+    let Some(list) = v.as_array() else { return Value::Null };
+    let pairs = |a: &Value| -> Vec<Value> { a.as_array().map(|a| a.iter().take(12).map(|x| json!([ex(&x["en"]), ex(&x["ar"])])).collect()).unwrap_or_default() };
+    list.iter()
+        .map(|l| match l["fork_kind"].as_str() {
+            Some("vehicle") => json!({
+                "kind": "vehicle", "name": ex(&l["name"]),
+                "rows": l["rows"].as_array().map(|r| r.iter().take(12).map(|x| json!([ex(&x["en"]), ex(&x["ar"]), ex(&x["value_en"]), ex(&x["value_ar"])])).collect::<Vec<_>>()).unwrap_or_default(),
+            }),
+            Some("scene") => json!({ "kind": "scene", "items": pairs(&l["items"]) }),
+            _ => json!({ "kind": "prompts", "items": pairs(&l["buttons"]) }),
+        })
+        .collect()
 }
 
 /// A TV's page asked for (`/tv`): which page it got — the one made for old browsers (Chromium 83 and older: LG webOS 3

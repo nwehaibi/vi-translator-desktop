@@ -119,7 +119,7 @@ pub fn route(req: &Request, s: TcpStream, cfg: &Mutex<Config>, live: &Live, serv
         }
         // fork: the TV page drew a state (measurement log, while it's on)
         "/tv/drawn" => {
-            crate::fork::tv_timing::drawn_said(param(query, "t"), param(query, "h"), param(query, "draw"), param(query, "js"), param(query, "error"), param(query, "phone"));
+            crate::fork::tv_timing::drawn_said(param(query, "t"), param(query, "h"), param(query, "draw"), param(query, "js"), param(query, "error"), param(query, "phone"), param(query, "hud"));
             respond(s, "200 OK", "text/plain", b"ok")
         }
         // the TV disconnected itself: its key is forgotten
@@ -187,6 +187,7 @@ pub fn tv_state(cfg: &Mutex<Config>, live: &Live, mut s: TcpStream, token: &str,
     loop {
         let mut state = crate::live::overlay_state(cfg, live);
         crate::fork::tv_levels::apply(&mut state); // fork: on an Xbox, a page's and a line's measured colours too (fork/tv_levels.rs)
+        crate::fork::hud::into_state(&mut state); // fork: on an Xbox, this copy's own overlays beside the subtitles (fork/hud.rs)
         let off = if live.tvs.is_local(token) { !cfg.lock().unwrap().device_overlays } else { !live.tvs.showing(token) };
         if off {
             state["overlays"] = serde_json::Value::Bool(false);

@@ -7,12 +7,13 @@ use vi_translator_core::fork::{linelog, settings};
 pub const NOTIFY_ONLY: &str = "This copy (Xbox) doesn't install updates of the original app: they come merged into its own builds.";
 
 /// Apply the fork's switches (at start and after a change): the measurement log on or off, the game pages' Xbox layer,
-/// the evidence recorder's, the dialogue sampler's. (On 2.0.3 the prompts' and the vehicle card's switches come back with their phase: kept in
-/// fork-settings.json as the player set them meanwhile, never reset.)
+/// the evidence recorder's, the dialogue sampler's, the interaction prompts' and the vehicle card's (fork/hud.rs).
 pub fn apply(data_dir: &std::path::Path, s: &settings::ForkSettings) {
     linelog::configure_file(s.line_log.then(|| data_dir.join(linelog::DIR)), s.line_log_mb);
     vi_translator_core::fork::xbox_pages::set_fixes_off(s.xbox_fixes_off);
     vi_translator_core::fork::xbox_pages::set_switch(s.xbox_pages);
+    vi_translator_core::fork::hud::set_prompts(s.xbox_prompts);
+    vi_translator_core::fork::hud::set_vehicle(s.xbox_vehicle);
     vi_translator_core::fork::evidence::set_on(s.evidence);
     crate::fork_sampler::configure(s.dialogue_sampler.then(|| data_dir.join(crate::fork_sampler::DIR)), s.dialogue_sampler_mb);
 }

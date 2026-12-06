@@ -39,10 +39,12 @@ pub struct ForkSettings {
     /// kept while their picture is the same; a white button in a help line found at the stream's levels; a selected tab
     /// read as another word named by its neighbours; the map's buttons with Xbox's own icons). Off: the fixes on.
     pub xbox_fixes_off: bool,
-    /// On an Xbox: the game's interaction prompts at the bottom right ("GREET Ⓐ", "TAUNT Ⓧ") translated beside them
-    /// (fork/hud.rs). Off: not looked for.
+    /// On an Xbox: the game's interaction prompts, in the scene ("Ⓨ ⋮ FRIDGE") and at the bottom right when the buttons
+    /// page reads none, translated beside them (fork/hud.rs). Off: not looked for. On by default, acting only with the
+    /// Xbox layer's switch (`xbox_pages`) on an Xbox source: off by default, 1.6.5's session never drew them (FORK.md).
     pub xbox_prompts: bool,
     /// On an Xbox: a vehicle's card (over BACK, when a vehicle is looked at) translated beside the game's (fork/hud.rs).
+    /// On by default, as the prompts.
     pub xbox_vehicle: bool,
     /// The dialogue sampler (src-tauri's fork_sampler.rs): a gray picture of the dialogue region of the frames captured,
     /// whenever it changed (at most every 150 ms), in `dialogue-samples` in the data folder, to measure what was on screen
@@ -62,8 +64,8 @@ impl Default for ForkSettings {
             xbox_pages: false,
             evidence: false,
             xbox_fixes_off: false,
-            xbox_prompts: false,
-            xbox_vehicle: false,
+            xbox_prompts: true,
+            xbox_vehicle: true,
             dialogue_sampler: false,
             dialogue_sampler_mb: 3072,
         }
