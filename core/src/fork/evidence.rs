@@ -183,6 +183,8 @@ pub fn tv_summary(state: &Value) -> Value {
         // (the buttons page beside the others, the bottom right's: 2.0.3's own; and this copy's own overlays, fork/hud.rs)
         "buttons": page_summary(&state["buttons"]),
         "fork_hud": hud_summary(&state["fork_hud"]),
+        // (2.0.3's help box, top left: its Arabic as sent — when it reached the TV, beside `help_read`)
+        "help": ex(&state["help"]["ar"]),
     })
 }
 
@@ -347,6 +349,28 @@ pub fn phone_whole(took: std::time::Duration, paddle: bool, lines: usize, title:
     let ms = (took.as_secs_f64() * 10_000.0).round() / 10.0;
     let items: Vec<Value> = items.iter().map(|(k, from, en, emojis)| json!({ "k": k, "from": linelog::excerpt(from), "en": linelog::excerpt(en), "emojis": emojis })).collect();
     linelog::emit("phone_whole", json!({ "ms": ms, "reader": if paddle { "paddle" } else { "system" }, "lines": lines, "title": linelog::excerpt(title), "items": items }));
+}
+
+/// (2.0.3) A failure of the phone's read or of its translation (the original's "Phone: …" status line, which shows for
+/// a moment in the app only): logged, so a phone that never got translated says why.
+pub fn phone_error(e: &str) {
+    if !linelog::on() {
+        return;
+    }
+    linelog::emit("phone_error", json!({ "error": linelog::excerpt(e) }));
+}
+
+// -------------------------------------------------------------------------------------------- 2.0.3: the help box
+
+/// (2.0.3) GTA VI's help box read (the original's, once its picture changed — `helpbox::find` saw its first line's row
+/// dark with light letters): how long the read took and with which reader, and its English — none when nothing was
+/// read there (a scene's lights on a dark ground taken for its row). With `tv_state`'s `help`, when its Arabic went up.
+pub fn help_read(took: std::time::Duration, paddle: bool, en: Option<&str>) {
+    if !linelog::on() {
+        return;
+    }
+    let ms = (took.as_secs_f64() * 10_000.0).round() / 10.0;
+    linelog::emit("help_read", json!({ "ms": ms, "reader": if paddle { "paddle" } else { "system" }, "en": en.map(linelog::excerpt) }));
 }
 
 static PHONE_BUTTONS: Mutex<Option<(Vec<String>, bool)>> = Mutex::new(None);

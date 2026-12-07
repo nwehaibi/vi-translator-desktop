@@ -26,6 +26,8 @@
 //!   from an Xbox and its switch is on);
 //! - `page_keep`: on Xbox, a followed page's title, tabs and buttons kept from one read to the next while
 //!   their picture is the same (the original's own rule for the page's lines);
+//! - `page_cards`: on Xbox, a followed page's cards (the map's objective card, the place's box) watched as its lines
+//!   are: a card whose picture changed has the page read again at once (what's shown stays until that read replaces it);
 //! - `phone_fix`: the phone on Xbox, over 2.0.3's own (read whole): "BACK" alone a phone only of a light shaped like a
 //!   phone's screen; a message's notice as narrow as its words; a map pin's card under the chat's bar; the chat's
 //!   picture and name on the TV, its bubbles clear of the dialogue and whole (with web/common.js);
@@ -46,6 +48,7 @@ pub mod cpu;
 pub mod evidence;
 pub mod hud;
 pub mod linelog;
+pub mod page_cards;
 pub mod page_keep;
 pub mod phone_fix;
 pub mod presence;

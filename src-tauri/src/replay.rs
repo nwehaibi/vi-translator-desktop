@@ -21,7 +21,8 @@
 //! - Either reads with the game pages' reader (PaddleOCR) as the app does — what the app reads with it on the PC: the
 //!   map's cards and place box, the instructions, the help box, the phone — when its models are in `--paddle <folder>`
 //!   (else the data folder's `ocr-models/pp-ocrv6-medium`); nothing is downloaded. Without them, the system's reader
-//!   reads those too (`replay_reader` in the events says which).
+//!   reads those too (`replay_reader` in the events says which). `--paddle-slow <k>`: each of its reads `k` times as
+//!   long, waited on the reading's thread — a slower computer's PaddleOCR (see `SlowPaddle`).
 //! - `--evaluate <events.jsonl> --gold gold.json [--report report.json]`: the same measurement of a log
 //!   written before (a replay's events, or the app's own lines.log from a recorded session, with
 //!   `--start <video start, Unix ms>`).
@@ -123,6 +124,7 @@ pub fn cli(args: &[String]) -> Option<i32> {
             tv: opt("--tv").map(PathBuf::from),
             tv_wait_s: num("--tv-wait", 60.0),
             paddle: opt("--paddle").map(PathBuf::from),
+            paddle_slow: num("--paddle-slow", 1.0),
         };
         return Some(finish(replay(&source, &o)));
     }
@@ -191,6 +193,43 @@ struct ReplayOptions {
     tv_wait_s: f64,
     /// the game pages' reader's models (`--paddle <folder>`; else the data folder's own, when they're there)
     paddle: Option<PathBuf>,
+    /// its reads this many times as long (`--paddle-slow <k>`, 1: as fast as here; see `SlowPaddle`)
+    paddle_slow: f64,
+}
+
+/// PaddleOCR as a slower computer's (`--paddle-slow <k>`): each read takes `k` times as long — the read, then `k − 1`
+/// times its time waited, on the thread that read (the reading's: the phone's whole screen, the map's cards, the help
+/// box are read there). A slow computer where it was seen to tell: the player's PaddleOCR reads are slower than here,
+/// and how they hold the reading's thread up is what's to be measured. Not by taking the CPU away: busy loops on every
+/// core starved the whole run (one read took 62 s), and fewer cores (taskset) left PaddleOCR's reads as fast — ONNX
+/// Runtime pins its own threads. The rest of the app (the system's reader, the translator, the TV) as fast as here.
+struct SlowPaddle(f64);
+
+impl SlowPaddle {
+    fn slowed<T>(&self, read: impl FnOnce() -> T) -> T {
+        let t0 = Instant::now();
+        let out = read();
+        std::thread::sleep(t0.elapsed().mul_f64(self.0 - 1.0));
+        out
+    }
+}
+
+impl ocr::TextEngine for SlowPaddle {
+    fn read(&self, bgra: &[u8], w: u32, h: u32) -> anyhow::Result<Vec<ocr::RawWord>> {
+        self.slowed(|| ocr::TextEngine::read(&crate::ocr_paddle::Engine, bgra, w, h))
+    }
+    fn max_dim(&self) -> u32 {
+        ocr::TextEngine::max_dim(&crate::ocr_paddle::Engine)
+    }
+    fn read_lines(&self, bgra: &[u8], w: u32, h: u32) -> anyhow::Result<Vec<ocr::TextLine>> {
+        self.slowed(|| ocr::TextEngine::read_lines(&crate::ocr_paddle::Engine, bgra, w, h))
+    }
+    fn ready(&self) -> bool {
+        ocr::TextEngine::ready(&crate::ocr_paddle::Engine)
+    }
+    fn read_rows(&self, bgra: &[u8], w: u32, h: u32, rows: &[(u32, u32, u32, u32)]) -> Option<anyhow::Result<Vec<ocr::RawWord>>> {
+        self.slowed(|| ocr::TextEngine::read_rows(&crate::ocr_paddle::Engine, bgra, w, h, rows))
+    }
 }
 
 /// What a replay plays: a video (`--replay-video`), or saved frames on a timeline (`--replay-frames`).
@@ -641,8 +680,10 @@ fn replay(source: &Source, o: &ReplayOptions) -> anyhow::Result<()> {
     // newest frame, the wait the reading asks for
     Ocr::init_thread();
     let page_reader = start_page_reader(&o.paddle.clone().unwrap_or_else(|| paths.data.join("ocr-models").join("pp-ocrv6-medium")));
-    linelog::emit("replay_reader", json!({ "page_reader": page_reader }));
+    linelog::emit("replay_reader", json!({ "page_reader": page_reader, "paddle_slow": o.paddle_slow }));
     let ocr = Ocr::new()?;
+    // (a slower computer's PaddleOCR in its place: see `SlowPaddle`)
+    let ocr = if o.paddle_slow > 1.0 { ocr.with_pages_where_asked(Box::new(SlowPaddle(o.paddle_slow))) } else { ocr };
     let ctx = Context { cfg: cfg.clone(), live: live.clone(), memory: memory.clone(), sink, paths: paths.clone() };
     let mut reader = engine::start(ctx);
     go.store(true, Ordering::Release);

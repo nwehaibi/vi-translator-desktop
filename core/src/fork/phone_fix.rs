@@ -166,6 +166,21 @@ fn soft_min() -> f64 {
     *SET.get_or_init(|| std::env::var("VI_FORK_PHONE_SOFT").ok().and_then(|v| v.parse().ok()).unwrap_or(SOFT_MIN))
 }
 
+/// The time the phone's read whole took on the reading's thread, not counted as the phone put away. 2.0.3 takes a
+/// phone not seen for 3 s, or without its buttons for 3 s, for one put away and raised again: read and placed anew,
+/// the reading on its way let go (`engine.rs` `phone_whole`). Its "seen" is the start of the pass that saw it, and
+/// that pass read the phone too, in one go — so a read of 3 s or more (PaddleOCR on a slow computer) came back to a
+/// phone taken for raised again: each reading let go before it was shown, read anew, let go again — the phone never
+/// translated with PaddleOCR, in the player's own test (with the system's reader, a tenth of a second, it was). With
+/// the fixes on: how long it took, for the phone's "seen" and "buttons seen" to move on by — the 3 s, and the 0.7 s
+/// a phone missed in a frame is held, counted from the read's end, as they are from its start on a fast computer;
+/// none with them off, or with VI_FORK_PHONE_READ_TIME=original (to compare: 2.0.3's own).
+pub fn reader_time(took: Duration) -> Option<Duration> {
+    static ORIGINAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let original = *ORIGINAL.get_or_init(|| std::env::var("VI_FORK_PHONE_READ_TIME").is_ok_and(|v| v == "original"));
+    (xbox_pages::fixes() && !original).then_some(took)
+}
+
 /// The phone's own buttons — a chat's "SCROLL", "SEND"; a post's "OPTIONS", "VIEW COMMENTS"; a profile's "VIEW BIO" —
 /// which no other page of the game has: a phone first found in a soft frame wants one (`soft_phone`). Not "SELECT"
 /// and "BACK", 2.0.3's other phone: they're the pause menu's too ("SELECT BACK" under it in the session's case 06), and
@@ -973,5 +988,22 @@ mod tests {
             let paused = detail(&blur(&lum, r, n), w, h, scr);
             assert!(paused < SOFT_MIN, "the pause menu's blur ({r}, {n}): {paused}");
         }
+    }
+
+    #[test]
+    fn fork_the_phones_read_time_is_not_counted_as_the_phone_put_away() {
+        // (with the fixes on: the read's whole time moves the phone's "seen" on — a 4 s read leaves it seen a moment
+        // ago, not 4 s ago, and 2.0.3's 3 s doesn't take it for put away and raised again)
+        xbox_pages::test_active(Some(true));
+        let took = Duration::from_millis(4000);
+        assert_eq!(reader_time(took), Some(took));
+        let start = Instant::now();
+        let mut seen = start;
+        seen += reader_time(took).unwrap();
+        assert!((start + took + Duration::from_millis(100)).saturating_duration_since(seen) < Duration::from_secs(3));
+        // (off: 2.0.3's own, nothing moved)
+        xbox_pages::test_active(Some(false));
+        assert_eq!(reader_time(took), None);
+        xbox_pages::test_active(None);
     }
 }

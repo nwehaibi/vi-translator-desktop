@@ -1299,9 +1299,13 @@ impl Reader {
                             let full_read = |f: &FrameData| p.present(&id, f, &ocr).and_then(|k| p.read(&id, f, &ocr, &k));
                             // Every frame: a menu line whose English changed or went away loses its Arabic
                             // at once, and the menu is read again straight away.
+                            // fork: on Xbox, a card of the page (the map's objective card, the place's box) whose picture
+                            // changed since it was read is a changed line too: the page is read again (fork/page_cards.rs)
+                            let fork_card = crate::fork::page_cards::changed(&frame, old);
                             let gone = old.menu.iter().any(|m| !screens::region_same(&frame, &m.rect, &m.sig))
                                 || old.labels.iter().any(|l| !screens::region_same(&frame, &l.rect, &l.sig))
-                                || !screens::region_same(&frame, &buttons_rect, &old.buttons_sig);
+                                || !screens::region_same(&frame, &buttons_rect, &old.buttons_sig)
+                                || fork_card; // fork: (above)
                             // Read again only when something changed (or every 3 s, to be safe): re-reading a
                             // still menu only makes OCR's boxes shift a few pixels.
                             let changed = screens::content_changed_in(&frame, &content_rect, &old.content_sig);
@@ -1315,7 +1319,8 @@ impl Reader {
                             let known = (gone || changed)
                                 .then(|| menu_states.iter().find(|(t, sig, _)| *t == tab && !screens::content_changed_in(&frame, &content_rect, sig)))
                                 .flatten()
-                                .filter(|(_, sig, _)| *sig != old.content_sig);
+                                .filter(|(_, sig, _)| *sig != old.content_sig)
+                                .filter(|_| !fork_card); // fork: a card that changed is read, not taken from a state seen before (fork/page_cards.rs)
                             crate::fork::evidence::page_check(&frame, old, &buttons_rect, gone, changed, due, settling, known.is_some()); // fork: measurement log (fork/evidence.rs)
                             if !pause_present(&frame) {
                                 hide_screen(&*ctx.sink, &ctx.live, &latest, &mut screen);
@@ -2051,7 +2056,9 @@ impl Reader {
                     let mut memo = ctx.live.help_read.lock().unwrap();
                     let same = memo.as_ref().is_some_and(|(s, _)| s.len() == sig.len() && s.iter().zip(&sig).map(|(a, b)| a.abs_diff(*b) as u32).sum::<u32>() / (sig.len().max(1) as u32) < 6);
                     if !same {
+                        let fork_t = Instant::now(); // fork: measurement log (the help box read: its time)
                         *memo = Some((sig, crate::helpbox::read(ocr.reader(c.reader_paddle("area:help")), &f.rgba, f.w, f.h, z)));
+                        crate::fork::evidence::help_read(fork_t.elapsed(), c.reader_paddle("area:help") && ocr.reader(true).is_accurate(), memo.as_ref().and_then(|m| m.1.as_ref()).map(|h| h.en.as_str())); // fork: (fork/evidence.rs)
                     }
                     memo.as_ref().and_then(|m| m.1.clone())
                 });
@@ -3165,6 +3172,7 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
             // (a failure: said, and asked again after a longer wait each time)
             Ok(Err(e)) => {
                 ctx.sink.emit("status-msg", serde_json::Value::String(format!("Phone: {e:#}")));
+                crate::fork::evidence::phone_error(&format!("translation: {e:#}")); // fork: measurement log (fork/evidence.rs)
                 s.watch.answered(true);
             }
             Err(_) => {}
@@ -3209,7 +3217,7 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
                     let (title, mut items) = pr::page(lines, shot.col, shot.bottom, &|l| shot.tint(l), &|l| shot.ink(l), &|l| shot.white_on_blue(l), &|h, b| shot.art(h, b));
                     let fork_tv = crate::fork::phone_fix::tv_phone(f, scr, &shot, &fork_kept, &title, &c.target_lang); // fork: this copy's part for the TV — the chat's picture and name, the bubbles clear of the dialogue (fork/phone_fix.rs)
                     // fork: measurement log: what the read made of the phone, before its translation (fork/evidence.rs)
-                    crate::fork::evidence::phone_whole(fork_t.elapsed(), c.reader_paddle("chat"), fork_lines, &title, &items.iter().map(|it| (it.k, it.from.as_str(), it.en.as_str(), it.emojis.len())).collect::<Vec<_>>());
+                    crate::fork::evidence::phone_whole(fork_t.elapsed(), c.reader_paddle("chat") && ocr.reader(true).is_accurate(), fork_lines, &title, &items.iter().map(|it| (it.k, it.from.as_str(), it.en.as_str(), it.emojis.len())).collect::<Vec<_>>());
                     // (each piece's top as a share of the frame's height: drawn level with it)
                     for it in &mut items {
                         it.top = (shot.frame_y(it.top) / f.h as f64).clamp(0.0, 1.0);
@@ -3231,8 +3239,15 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
                 }
                 Err(e) => {
                     ctx.sink.emit("status-msg", serde_json::Value::String(format!("Phone: {e:#}")));
+                    crate::fork::evidence::phone_error(&format!("read: {e:#}")); // fork: measurement log (fork/evidence.rs)
                     s.watch.answered(true);
                 }
+            }
+            // fork: on Xbox, the read's own time not counted as the phone put away: a slow computer's PaddleOCR took 3 s
+            // and more, and each reading was let go unshown (fork/phone_fix.rs `reader_time`)
+            if let Some(d) = crate::fork::phone_fix::reader_time(fork_t.elapsed()) {
+                s.seen += d; // fork: (above)
+                s.buttons_at += d; // fork: (above)
             }
         }
     }

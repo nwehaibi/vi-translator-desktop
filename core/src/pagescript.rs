@@ -537,6 +537,7 @@ impl Pages {
         }
         self.stamp(id, &mut l);
         crate::screens::take_sigs(frame, &mut l);
+        crate::fork::page_cards::taken(frame, &l); // fork: the map's cards' pictures as read (fork/page_cards.rs)
         Some(l)
     }
 
