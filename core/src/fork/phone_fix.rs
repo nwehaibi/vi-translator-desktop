@@ -176,9 +176,26 @@ fn soft_min() -> f64 {
 /// a phone missed in a frame is held, counted from the read's end, as they are from its start on a fast computer;
 /// none with them off, or with VI_FORK_PHONE_READ_TIME=original (to compare: 2.0.3's own).
 pub fn reader_time(took: Duration) -> Option<Duration> {
+    slow_reader_fixes().then_some(took)
+}
+
+/// Is the phone to be read again in this pass? Not, with the fixes on, in the pass a reading came in or went up (one
+/// held back for `SHOWN_FOR`): 2.0.3 puts what's shown on the TV at the end of the pass, after the phone's read — and
+/// the read is due again by then (2.5 s since the last was asked for, a slow computer's read longer than that), so a
+/// reading that came waited for the whole of the next read before it was shown: in this copy's test with PaddleOCR
+/// three times as slow as here, the chat's first reading came 5.0 s after the phone was up and went to the TV at 8.5 s,
+/// when the next one was done — the phone had been put away at 7.2 s. Shown now, the phone read in the next pass.
+/// (`shown_changed`: what's shown isn't what it was when the pass began.)
+pub fn read_now(shown_changed: bool) -> bool {
+    !(shown_changed && slow_reader_fixes())
+}
+
+/// `reader_time` and `read_now` on: the Xbox layer's fixes on, and not VI_FORK_PHONE_READ_TIME=original (to compare:
+/// 2.0.3's own).
+fn slow_reader_fixes() -> bool {
     static ORIGINAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let original = *ORIGINAL.get_or_init(|| std::env::var("VI_FORK_PHONE_READ_TIME").is_ok_and(|v| v == "original"));
-    (xbox_pages::fixes() && !original).then_some(took)
+    xbox_pages::fixes() && !original
 }
 
 /// The phone's own buttons — a chat's "SCROLL", "SEND"; a post's "OPTIONS", "VIEW COMMENTS"; a profile's "VIEW BIO" —
@@ -1004,6 +1021,19 @@ mod tests {
         // (off: 2.0.3's own, nothing moved)
         xbox_pages::test_active(Some(false));
         assert_eq!(reader_time(took), None);
+        xbox_pages::test_active(None);
+    }
+
+    #[test]
+    fn fork_a_phones_reading_that_came_is_shown_before_the_phone_is_read_again() {
+        // (with the fixes on: not read in the pass a reading came or went up — it's put on the TV first; read in any
+        // other pass it's due in)
+        xbox_pages::test_active(Some(true));
+        assert!(!read_now(true));
+        assert!(read_now(false));
+        // (off: 2.0.3's own, read whenever it's due)
+        xbox_pages::test_active(Some(false));
+        assert!(read_now(true) && read_now(false));
         xbox_pages::test_active(None);
     }
 }

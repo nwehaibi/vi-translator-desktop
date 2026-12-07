@@ -3141,6 +3141,7 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
     if (scr.0 as f64 / w + scr.2 as f64 / w / 2.0 - s.at[0] - s.at[2] / 2.0).abs() > s.at[2] / 2.0 {
         (s.at, s.bg) = place();
     }
+    let fork_shown_at = s.shown_at; // fork: (what's shown as the pass began: fork/phone_fix.rs `read_now`, below)
     if let Some(got) = s.rx.as_ref().and_then(|rx| match rx.try_recv() {
         Err(mpsc::TryRecvError::Empty) => None,
         got => Some(got),
@@ -3190,7 +3191,7 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
         (s.shown, s.shown_at) = (s.pending.take(), Some(now));
     }
     let due = s.watch.due(sig, now);
-    if due && s.rx.is_none() && is_phone && !s.list {
+    if due && s.rx.is_none() && is_phone && !s.list && crate::fork::phone_fix::read_now(s.shown_at != fork_shown_at) { // fork: on Xbox, a reading that came (or went up) in this pass is shown before the phone is read again — a slow computer's read held it back for the whole of the next (fork/phone_fix.rs `read_now`)
         if let Some(shot) = pr::shot(f, scr) {
             s.watch.asked(now);
             // (the screen's colour as it is now, still: when the phone was first seen it was on its way up)
