@@ -65,6 +65,8 @@ const BRIGHTER: u8 = 30;
 /// The box all there: the rows above its first line, over its text, as dark as its ground gets over any scene (81% opaque
 /// at its right end: 21 and a fifth of the scene, 70 over the lightest; fading in over a light scene, lighter).
 const ALL_THERE: u8 = 80;
+/// Its left padding past it, under it, as dark as its own ground there (the stream's noise).
+const GROUND_SLACK: u8 = 12;
 /// Its text's end: a gap wider than a word's space (6 px at 1080p) — the box's padding past its text is 14 px.
 const GAP: f64 = 12.0;
 const PADDING_IN: f64 = 11.0;
@@ -116,6 +118,8 @@ struct Seen {
     /// a dark ground with letters' light in it past its right or bottom edge when it was read (a scene's lights at
     /// night): it isn't watched for growing
     past: bool,
+    /// its own ground at its left (`left_ground`)
+    ground: u8,
     hb: Option<HelpBox>,
     zone: Zone,
 }
@@ -321,9 +325,9 @@ fn still(r: &Ref, now: &Letters) -> bool {
         && peak(now) <= r.peak.saturating_add(BRIGHTER)
 }
 
-/// Light on a dark ground in `r`, as `find` tells the box's first row: its median at most 90, a dozen samples or more
-/// as light as letters.
-fn lit_on_dark(f: &FrameData, r: Zone, hi: u8) -> bool {
+/// Light on a dark ground in `r`, as `find` tells the box's first row: its median at most 90, `need` samples or more as
+/// light as letters.
+fn lit_on_dark(f: &FrameData, r: Zone, hi: u8, need: usize) -> bool {
     let (x0, y0, w, h) = clip(f, r);
     if w < 8 || h < 8 {
         return false;
@@ -337,15 +341,50 @@ fn lit_on_dark(f: &FrameData, r: Zone, hi: u8) -> bool {
         }
     }
     ground.sort_unstable();
-    ground[ground.len() / 2] <= 90 && lit >= 12
+    ground[ground.len() / 2] <= 90 && lit >= need
 }
 
-/// Does a box go on past `rect` (a box's), under it or right of it: its dark ground there with letters in it?
-fn continues(f: &FrameData, rect: Zone, hi: u8, pitch: u32) -> bool {
+/// The box's own ground at its left in `rect` (its left padding: no letters there), 98% opaque — the scene's never more
+/// than a few levels through it, whatever is behind: the 95th percentile of it.
+fn left_ground(f: &FrameData, rect: Zone) -> u8 {
+    let s = scale(f);
+    let (x0, y0, _, h) = clip(f, rect);
+    let mut v: Vec<u8> = Vec::new();
+    for y in (y0 + 2..(y0 + h).saturating_sub(2)).step_by(2) {
+        for x in (x0 + (3.0 * s) as u32..(x0 + (11.0 * s) as u32).min(f.w)).step_by(2) {
+            v.push(lum(f, x, y));
+        }
+    }
+    v.sort_unstable();
+    v.get(v.len() * 95 / 100).copied().unwrap_or(0)
+}
+
+/// All but a few of `r`'s samples at most `level`.
+fn dark_as(f: &FrameData, r: Zone, level: u8) -> bool {
+    let (x0, y0, w, h) = clip(f, r);
+    let (mut n, mut dark) = (0usize, 0usize);
+    for y in (y0..y0 + h).step_by(2) {
+        for x in (x0..x0 + w).step_by(2) {
+            n += 1;
+            dark += (lum(f, x, y) <= level) as usize;
+        }
+    }
+    n > 0 && dark * 100 >= n * 95
+}
+
+/// Does a box go on past `rect` (a box's, its own ground at its left `ground`), under it or right of it — its own
+/// ground there, and letters? Under it: its left padding on down as dark as its own (the scene's never more than a few
+/// levels through it there: a dark scene's own shades, leaves at dusk, are lighter), and a line's letters; right of
+/// it: the rows above its first line on as dark as its ground gets over any scene, and letters, just past it (a longer
+/// line's next word a word's space past its end).
+fn continues(f: &FrameData, rect: Zone, hi: u8, pitch: u32, ground: u8) -> bool {
     let s = scale(f);
     let (x0, y0, w, h) = rect;
-    let right = ((x0 as f64 + (WIDEST + 12.0) * s) as u32).saturating_sub(x0 + w).min(3 * pitch);
-    lit_on_dark(f, (x0, y0 + h, w, pitch), hi) || lit_on_dark(f, (x0 + w, y0, right, h), hi)
+    let (a, b) = ((3.0 * s) as u32, (11.0 * s) as u32);
+    let under = dark_as(f, (x0 + a, y0 + h + 1, b - a, (16.0 * s) as u32), ground.saturating_add(GROUND_SLACK)) && lit_on_dark(f, (x0, y0 + h, w, pitch), hi, 12);
+    let span = (24.0 * s) as u32;
+    let right = dark_as(f, (x0 + w, y0 + 1, span, ((6.0 * s) as u32).max(2)), ALL_THERE) && lit_on_dark(f, (x0 + w, y0, span, h), hi, 6);
+    under || right
 }
 
 /// A box's first line's row in `zone` (the left of it, as `find` looks).
@@ -451,8 +490,9 @@ fn seen(f: &FrameData, rect: Zone, hb: Option<&HelpBox>, zone: Zone) -> Seen {
     };
     let whole = reference(f, rect, icons, pitch);
     let head = reference(f, (rect.0, rect.1, rect.2, rect.3.min(pitch)), icons, pitch);
-    let past = hb.is_none() || continues(f, whole.letters.rect, whole.hi, pitch);
-    Seen { whole, head, pitch, past, hb: hb.cloned(), zone }
+    let ground = left_ground(f, rect);
+    let past = hb.is_none() || continues(f, whole.letters.rect, whole.hi, pitch, ground);
+    Seen { whole, head, pitch, past, ground, hb: hb.cloned(), zone }
 }
 
 /// The zone cut to the box's own rows: down from its top while a line's row is the box's dark ground (as `find` tells
@@ -521,7 +561,7 @@ fn look_in(st: &mut State, f: &FrameData, found: Option<Zone>) -> Look {
     // the box up, its letters where they were (`find` may have missed it on this frame), and it hasn't grown
     if let Some(up) = st.up.take() {
         let kept = still(&up.whole, &letters(f, up.whole.letters.rect)) && (up.hb.is_some() || found.is_some());
-        let grown = kept && !up.past && continues(f, up.whole.letters.rect, up.whole.hi, up.pitch);
+        let grown = kept && !up.past && continues(f, up.whole.letters.rect, up.whole.hi, up.pitch, up.ground);
         if kept && !grown {
             tell(st, "up", up.en(), json!(null));
             let l = Look::Known(up.hb.clone(), found.unwrap_or(up.zone));
@@ -544,7 +584,7 @@ fn look_in(st: &mut State, f: &FrameData, found: Option<Zone>) -> Look {
         k.zone == z
             && still(&k.head, &letters(f, k.head.letters.rect))
             && still(&k.whole, &letters(f, k.whole.letters.rect))
-            && !continues(f, k.whole.letters.rect, k.whole.hi, k.pitch)
+            && !continues(f, k.whole.letters.rect, k.whole.hi, k.pitch, k.ground)
     });
     if let Some(i) = known {
         let k = st.kept.remove(i);
@@ -646,7 +686,7 @@ fn decide(w: &mut Watch, f: &FrameData) {
                     k.seen.zone == z
                         && still(&k.seen.head, &letters(f, k.seen.head.letters.rect))
                         && there(f, &k.seen)
-                        && !continues(f, k.seen.whole.letters.rect, k.seen.whole.hi, k.seen.pitch)
+                        && !continues(f, k.seen.whole.letters.rect, k.seen.whole.hi, k.seen.pitch, k.seen.ground)
                 })
                 .cloned();
         }
@@ -947,6 +987,59 @@ mod tests {
             assert!(matches!(look(&scene(170, 1, 0), None), Look::Nothing));
             assert!(known_en(&look(&wider, Some(ZONE))).is_none(), "scene {g}");
         }
+        xbox_pages::test_active(None);
+    }
+
+    /// A scene at dusk: leaves dark but for a few levels under 50 (lighter than the box's own ground), sunlit spots in
+    /// them under the box, and a porch's railing right of it (light posts on a dark ground).
+    fn dusk() -> FrameData {
+        let mut f = scene(30, 0, 0);
+        let w = f.w;
+        let mut put = |x: u32, y: u32, v: u8| {
+            let i = ((y * w + x) * 4) as usize;
+            f.rgba[i..i + 3].copy_from_slice(&[v, v, v]);
+        };
+        for y in 370..460 {
+            for x in 20..480 {
+                put(x, y, 30 + ((x * 7 + y * 13) % 17) as u8);
+            }
+        }
+        for y in 380..400 {
+            for x in (60..300).step_by(11) {
+                put(x, y, 240);
+                put(x + 1, y, 240);
+            }
+        }
+        for y in 250..460 {
+            for x in (300..480).step_by(10) {
+                for d in 0..3 {
+                    put(x + d, y, 220);
+                }
+            }
+        }
+        f
+    }
+
+    #[test]
+    fn fork_a_help_box_read_before_is_known_again_over_a_dusk_scene_with_lights_round_it() {
+        xbox_pages::test_active(Some(true));
+        reset();
+        let v = serde_json::json!({ "ar": "اضغط باستمرار على العصا اليسرى للركض." });
+        let f = taken(boxed(scene(170, 1, 0), &WORDS, 2, INK, 260, 1.0, None), 1);
+        read_in(&f, the_box("Hold the left stick to sprint.", 2, 260, false));
+        shown(&f, Some(&v));
+        assert!(matches!(look(&scene(170, 1, 0), None), Look::Nothing));
+        watch(&taken(scene(170, 1, 0), 2));
+        assert_eq!(tv(), serde_json::Value::Null);
+        // (back over leaves at dusk, lights under it and a railing right of it: not taken for a longer or a wider box)
+        let again = taken(boxed(dusk(), &WORDS, 2, INK, 260, 1.0, None), 3);
+        watch(&again);
+        assert_eq!(tv(), v);
+        assert_eq!(known_en(&look(&again, found(&again))).as_deref(), Some("Hold the left stick to sprint."));
+        // (and a longer box over it all the same: not)
+        assert!(matches!(look(&dusk(), None), Look::Nothing));
+        let longer = boxed(dusk(), &WORDS, 3, INK, 260, 1.0, None);
+        assert!(known_en(&look(&longer, found(&longer))).is_none());
         xbox_pages::test_active(None);
     }
 
