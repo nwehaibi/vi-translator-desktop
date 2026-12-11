@@ -36,6 +36,8 @@
 //!   them, drawn only when the buttons page shows none;
 //! - `help_fix`: GTA VI's help box on Xbox known by its letters, not the scene under it: read once, in its own rows,
 //!   its translation up while its letters are there and off with them; a box read before known again at once;
+//! - `read_safe`: the original's reading of a line's buttons (`ocr::text_with_icons`) without a fault whatever boxes the
+//!   system's reader gives its words (a button's square in a gap looked in only where it fits in the area);
 //! - `contain`: this copy's parts on the reading's path held apart from it (a fault in one turns that part off for the
 //!   session, logged; the original's reading goes on);
 //! - `xbox_icons`: Xbox's button icons as the game draws them (a light shape in a black outline: a disc, a held one's
@@ -55,6 +57,7 @@ pub mod page_cards;
 pub mod page_keep;
 pub mod phone_fix;
 pub mod presence;
+pub mod read_safe;
 pub mod settings;
 pub mod timeline;
 pub mod tv_levels;

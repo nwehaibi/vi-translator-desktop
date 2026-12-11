@@ -2164,7 +2164,9 @@ pub fn text_with_icons(c: &Crop, words: &[Word]) -> (String, Vec<String>, Option
             let side = (1.1 * mh) as u32;
             let gx = ge0 + ((gs1 - ge0).saturating_sub(side)) / 2;
             let gy = ((*cy - side as f64 / 2.0).max(0.0) as u32).min(c.h.saturating_sub(side));
-            if gx + side > c.w || side < 6 {
+            // fork: (and only where it fits below too: a line as tall as its area — the system's reader's words in the
+            // instructions area — had a square past its bottom row; fork/read_safe.rs)
+            if gx + side > c.w || gy + side > c.h || side < 6 {
                 continue;
             }
             let vals: Vec<f64> = (gy..gy + side).flat_map(|y| (gx..gx + side).map(move |x| (x, y))).map(|(x, y)| lum(x, y) as f64).collect();
