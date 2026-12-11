@@ -67,6 +67,10 @@ const BRIGHTER: u8 = 30;
 const ALL_THERE: u8 = 80;
 /// Its left padding past it, under it, as dark as its own ground there (the stream's noise).
 const GROUND_SLACK: u8 = 12;
+/// Its own ground at its left all there: 98% opaque, a few levels over any scene (8 over the lightest, and the stream's
+/// noise); fading in, lighter — till its letters are as light as letters (three quarters of the way in over a scene
+/// lighter than this).
+const BOX_IN: u8 = 16;
 /// Its text's end: a gap wider than a word's space (6 px at 1080p) — the box's padding past its text is 14 px.
 const GAP: f64 = 12.0;
 const PADDING_IN: f64 = 11.0;
@@ -344,6 +348,23 @@ fn lit_on_dark(f: &FrameData, r: Zone, hi: u8, need: usize) -> bool {
     ground[ground.len() / 2] <= 90 && lit >= need
 }
 
+/// `need` or more of `r`'s pixels as light as letters.
+fn lit_in(f: &FrameData, r: Zone, need: usize) -> bool {
+    let (x0, y0, w, h) = clip(f, r);
+    let mut n = 0;
+    for y in y0..y0 + h {
+        for x in x0..x0 + w {
+            if lum(f, x, y) >= LIT_LEAST {
+                n += 1;
+                if n >= need {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// The box's own ground at its left in `rect` (its left padding: no letters there), 98% opaque — the scene's never more
 /// than a few levels through it, whatever is behind: the 95th percentile of it.
 fn left_ground(f: &FrameData, rect: Zone) -> u8 {
@@ -496,8 +517,10 @@ fn seen(f: &FrameData, rect: Zone, hb: Option<&HelpBox>, zone: Zone) -> Seen {
 }
 
 /// The zone cut to the box's own rows: down from its top while a line's row is the box's dark ground (as `find` tells
-/// its first; its ground stays dark over any scene), then the room under its text. The scene under it isn't read
-/// (where it's as dark as the box, it is, as before). With the fixes off: the zone as it is.
+/// its first; its ground stays dark over any scene) and, the box all there, its left padding as dark as in its first
+/// line's row (a dark scene under it is lighter there: night, dusk) or letters where a line starts; then the room under
+/// its text. The scene under it isn't read (where it's as dark as the box's own ground, it is, as before). With the
+/// fixes off: the zone as it is.
 pub fn tight(f: &FrameData, zone: Zone) -> Zone {
     if !on() {
         return zone;
@@ -516,9 +539,20 @@ pub fn tight(f: &FrameData, zone: Zone) -> Zone {
             ground.sort_unstable();
             !ground.is_empty() && ground[ground.len() / 2] <= 90
         };
+        // (its own ground at its left, in its first line's row; a row's lower half there — under its last line the
+        // scene's, the room under its text being above it; and a line's first letters)
+        let own = left_ground(f, (x0, y0, w, pitch.min(h)));
+        let (a, b) = ((3.0 * s) as u32, ((11.0 * s) as u32).max((3.0 * s) as u32 + 2));
+        let (start, end) = ((14.0 * s) as u32, (60.0 * s) as u32);
+        let below = (6.0 * s) as u32;
+        let its_row = |top: u32| {
+            own > BOX_IN
+                || dark_as(f, (x0 + a, top + pitch / 2, b - a, pitch - pitch / 2), own.saturating_add(GROUND_SLACK))
+                || lit_in(f, (x0 + start, top + below, end - start, pitch.saturating_sub(below)), FEW)
+        };
         let mut rows = 1;
         while (rows + 1) * pitch <= h {
-            if !dark_row(y0 + rows * pitch) {
+            if !dark_row(y0 + rows * pitch) || !its_row(y0 + rows * pitch) {
                 let cut = rows * pitch + (UNDER * s) as u32 + (6.0 * s) as u32;
                 return (x0, y0, w, cut.min(h));
             }
@@ -1144,11 +1178,29 @@ mod tests {
     fn fork_the_help_box_is_read_in_its_own_rows() {
         xbox_pages::test_active(Some(true));
         reset();
-        // (two rows over a light scene: those rows and the room under them — 86 px of box)
+        // (two rows over a light scene: those rows and the room under their letters — the second's end 60 px down)
         let (_, _, _, h) = tight(&boxed(scene(170, 1, 0), &WORDS, 2, INK, 260, 1.0, None), ZONE);
-        assert!((86..=140).contains(&h), "{h}");
+        assert!((71..=140).contains(&h), "{h}");
+        // (over a dark scene too — night, dusk: lighter than the box's own ground at its left — and three rows as well)
+        for g in [16, 25, 40] {
+            let (_, _, _, h) = tight(&boxed(scene(g, 1, 0), &WORDS, 2, INK, 260, 1.0, None), ZONE);
+            assert!((71..=110).contains(&h), "scene {g}: {h}");
+            let (_, _, _, h) = tight(&boxed(scene(g, 1, 0), &WORDS, 3, INK, 260, 1.0, None), ZONE);
+            assert!((104..=143).contains(&h), "scene {g}, three rows: {h}");
+        }
+        // (lights under it where a line would start: read on, as before)
+        let mut lit = boxed(scene(25, 1, 0), &WORDS, 2, INK, 260, 1.0, None);
+        for y in 380..390 {
+            for x in 50..60 {
+                let i = ((y * lit.w + x) * 4) as usize;
+                lit.rgba[i..i + 3].copy_from_slice(&[230, 230, 230]);
+            }
+        }
+        assert!(tight(&lit, ZONE).3 > 110);
         // (a scene as dark as the box under it: the zone as the original reads it)
-        assert_eq!(tight(&boxed(scene(20, 0, 0), &WORDS, 2, INK, 260, 1.0, None), ZONE).3, ZONE.3);
+        assert_eq!(tight(&boxed(scene(4, 0, 0), &WORDS, 2, INK, 260, 1.0, None), ZONE).3, ZONE.3);
+        // (the box fading in, its own ground not yet all there: as before — its rows while the ground is dark)
+        assert_eq!(tight(&boxed(scene(40, 0, 0), &WORDS, 2, INK, 260, 0.5, None), ZONE).3, ZONE.3);
         xbox_pages::test_active(None);
     }
 
