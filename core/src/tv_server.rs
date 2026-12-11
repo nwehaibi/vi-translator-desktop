@@ -188,6 +188,7 @@ pub fn tv_state(cfg: &Mutex<Config>, live: &Live, mut s: TcpStream, token: &str,
         let mut state = crate::live::overlay_state(cfg, live);
         crate::fork::tv_levels::apply(&mut state); // fork: on an Xbox, a page's and a line's measured colours too (fork/tv_levels.rs)
         crate::fork::hud::into_state(&mut state); // fork: on an Xbox, this copy's own overlays beside the subtitles (fork/hud.rs)
+        crate::fork::help_fix::into_state(&mut state); // fork: on an Xbox, the help box's translation as on the latest frame (fork/help_fix.rs)
         let off = if live.tvs.is_local(token) { !cfg.lock().unwrap().device_overlays } else { !live.tvs.showing(token) };
         if off {
             state["overlays"] = serde_json::Value::Bool(false);

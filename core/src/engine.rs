@@ -2050,15 +2050,19 @@ impl Reader {
             let help_on = c.game() == "gta6" && c.areas.iter().any(|a| a.id == "help" && a.enabled) && kept.is_none();
             if let (true, Some(f), Some(ocr)) = (help_on, frame, ocr_now) {
                 let zone = crate::helpbox::find(&f.rgba, f.w, f.h);
+                let fork_look = crate::fork::help_fix::look(f, zone); // fork: the box known by its letters on Xbox (fork/help_fix.rs)
+                let zone = fork_look.zone(zone); // fork: (the box up kept over a frame `find` missed it in; none while a new one lights up)
                 let read = zone.and_then(|z| {
                     let fr = screens::Rect { x: z.0 as f64 / f.w as f64, y: z.1 as f64 / f.h as f64, w: z.2 as f64 / f.w as f64, h: z.3 as f64 / f.h as f64 };
                     let sig = screens::region_sig(f, &fr);
                     let mut memo = ctx.live.help_read.lock().unwrap();
                     let same = memo.as_ref().is_some_and(|(s, _)| s.len() == sig.len() && s.iter().zip(&sig).map(|(a, b)| a.abs_diff(*b) as u32).sum::<u32>() / (sig.len().max(1) as u32) < 6);
+                    let same = fork_look.same(same, &mut memo, &sig); // fork: on Xbox the same box by its letters, not the scene under it (fork/help_fix.rs)
                     if !same {
                         let fork_t = Instant::now(); // fork: measurement log (the help box read: its time)
-                        *memo = Some((sig, crate::helpbox::read(ocr.reader(c.reader_paddle("area:help")), &f.rgba, f.w, f.h, z)));
+                        *memo = Some((sig, crate::helpbox::read(ocr.reader(c.reader_paddle("area:help")), &f.rgba, f.w, f.h, crate::fork::help_fix::tight(f, z)))); // fork: on Xbox its own rows read (fork/help_fix.rs)
                         crate::fork::evidence::help_read(fork_t.elapsed(), c.reader_paddle("area:help") && ocr.reader(true).is_accurate(), memo.as_ref().and_then(|m| m.1.as_ref()).map(|h| h.en.as_str())); // fork: (fork/evidence.rs)
+                        crate::fork::help_fix::read(f, z, memo.as_ref().and_then(|m| m.1.as_ref())); // fork: its letters remembered with its reading (fork/help_fix.rs)
                     }
                     memo.as_ref().and_then(|m| m.1.clone())
                 });
@@ -2097,6 +2101,7 @@ impl Reader {
                         "icons": icons,
                     }))
                 });
+                crate::fork::help_fix::shown(f, v.as_ref()); // fork: on Xbox the TV given it on each frame while its letters are there (fork/help_fix.rs)
                 let now = Instant::now();
                 let mut seen = HELP_SEEN.lock().unwrap();
                 let mut up = ctx.live.help.lock().unwrap();
@@ -2109,7 +2114,7 @@ impl Reader {
                         }
                     }
                     // (gone a moment after it was last seen, not on a frame it was missed)
-                    None if up.is_some() && seen.is_none_or(|t| now.saturating_duration_since(t) > Duration::from_millis(400)) => {
+                    None if up.is_some() && seen.is_none_or(|t| now.saturating_duration_since(t) > crate::fork::help_fix::grace()) => { // fork: on Xbox off at the next pass once its letters are gone (fork/help_fix.rs)
                         *up = None;
                         ctx.sink.emit("help", serde_json::Value::Null);
                     }
@@ -2117,6 +2122,7 @@ impl Reader {
                 }
             } else {
                 put_help_away(ctx);
+                crate::fork::help_fix::off(); // fork: (the original's way while the help step doesn't run: fork/help_fix.rs)
             }
             crate::fork::linelog::stage("areas"); // fork: measurement log
             for area_cfg in c.areas.iter().filter(|a| a.enabled && kept.as_ref().is_none_or(|k| k.contains(&a.id))) {

@@ -15,7 +15,7 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use vi_translator_core::fork::{evidence, phone_fix, presence};
+use vi_translator_core::fork::{evidence, help_fix, phone_fix, presence};
 use vi_translator_core::frame::FrameData;
 use vi_translator_core::ocr::{Ocr, RawWord, TextEngine, Word};
 use vi_translator_core::phone::{self, Piece};
@@ -332,6 +332,54 @@ fn main() {
                         }
                     }
                 });
+                // #32, GTA VI's help box on an Xbox (fork/help_fix.rs), with the fixes on: what's known of the box on
+                // each frame (the box up by its letters, one read before, a new one), its own rows to read, and a box as
+                // the reading gives it remembered — on the original's `find` (on a picture it can be given: from 360
+                // tall) or a zone anywhere and past the edges; the box's place, icons and pitch anywhere; the state kept
+                // from frame to frame (the picture's size changing under a box up). And the TV's watch on each frame
+                // taken (the capture's thread), the pass's translation for the box, the help step not run, the TV's
+                // state: frames numbered at random (older, newer, the same)
+                check("help_fix (the help box by its letters)", &mut || {
+                    let taken = std::sync::Arc::new(FrameData { w, h, rgba: f.rgba.clone(), seq: 1 + below(1000) as u64 });
+                    help_fix::watch(&taken);
+                    for _ in 0..3 {
+                        let found = match below(3) {
+                            0 if h >= 360 => vi_translator_core::helpbox::find(&f.rgba, w, h),
+                            1 => None,
+                            _ => Some(a_box(w, h)),
+                        };
+                        let look = help_fix::look(f, found);
+                        if matches!(look, help_fix::Look::Known(..)) {
+                            hit("help_fix: a box known by its letters");
+                        }
+                        let mut memo = None;
+                        let _ = look.same(below(2) == 0, &mut memo, &[1, 2, 3]);
+                        let Some(z) = look.zone(found) else { continue };
+                        let _ = help_fix::tight(f, z);
+                        let hb = vi_translator_core::helpbox::HelpBox {
+                            rect: a_box(w, h),
+                            en: TEXTS[below(TEXTS.len() as u32) as usize].to_string(),
+                            rows: Vec::new(),
+                            icons: (0..below(3)).map(|_| a_box(w, h)).collect(),
+                            fg: [205, 205, 205],
+                            pitch: [0, 1, 2, 33, h][below(5) as usize],
+                        };
+                        help_fix::read(f, z, (below(4) != 0).then_some(&hb));
+                        hit("help_fix: a box read");
+                        let v = (below(3) != 0).then(|| serde_json::json!({ "ar": "نص", "rect": [0.1, 0.2, 0.3, 0.1] }));
+                        help_fix::shown(&taken, v.as_ref());
+                        help_fix::watch(&taken);
+                    }
+                    if below(5) == 0 {
+                        help_fix::off();
+                    }
+                    let mut state = serde_json::json!({ "help": null, "screen": null });
+                    help_fix::into_state(&mut state);
+                    if !state["help"].is_null() {
+                        hit("help_fix: the TV given a box's translation");
+                    }
+                    let _ = help_fix::grace();
+                });
                 check("evidence::region_diff", &mut || {
                     for _ in 0..3 {
                         let r = Rect { x: (below(1200) as f64 - 100.0) / 1000.0, y: (below(1200) as f64 - 100.0) / 1000.0, w: below(1100) as f64 / 1000.0, h: below(1100) as f64 / 1000.0 };
@@ -346,7 +394,7 @@ fn main() {
     for (k, n) in COVER.lock().unwrap().iter() {
         println!("  covered: {k}: {n}");
     }
-    for p in [vi_translator_core::fork::contain::Part::Hud, vi_translator_core::fork::contain::Part::Phone, vi_translator_core::fork::contain::Part::Pages, vi_translator_core::fork::contain::Part::TvLevels] {
+    for p in [vi_translator_core::fork::contain::Part::Hud, vi_translator_core::fork::contain::Part::Phone, vi_translator_core::fork::contain::Part::Pages, vi_translator_core::fork::contain::Part::TvLevels, vi_translator_core::fork::contain::Part::Help] {
         println!("  {p:?} turned off: {}", vi_translator_core::fork::contain::down(p));
     }
     for (k, n) in &fails {

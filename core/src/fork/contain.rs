@@ -23,6 +23,8 @@ pub enum Part {
     Pages = 2,
     /// The TV's colours of a page and of a line (`tv_levels`).
     TvLevels = 3,
+    /// GTA VI's help box known by its letters (`help_fix`).
+    Help = 4,
     /// (the tests' own)
     #[cfg(test)]
     Test = 31,

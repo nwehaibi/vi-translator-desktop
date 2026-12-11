@@ -189,7 +189,9 @@ pub fn start(app: AppHandle, cfg: Arc<Mutex<Config>>, shared: Arc<Shared>, data_
             continue;
         }
         let t = Instant::now();
-        let state = vi_translator_core::live::overlay_state(&cfg, &shared.live);
+        let mut state = vi_translator_core::live::overlay_state(&cfg, &shared.live);
+        // (the help box's translation as the TVs are given it: on the latest frame, #32)
+        vi_translator_core::fork::help_fix::into_state(&mut state);
         let now = now_ms();
         let moments = {
             let mut r = rec.lock().unwrap();
@@ -223,9 +225,11 @@ pub fn start(app: AppHandle, cfg: Arc<Mutex<Config>>, shared: Arc<Shared>, data_
 /// were sent then, with when — "<stem>_tv.json" (the saver's own "<stem>.json" has the areas and the page only).
 pub fn beside_saved_frame(cfg: &Mutex<Config>, shared: &Shared, folder: &Path, stem: &str, frame: &FrameData) {
     let now = now_ms();
+    let mut state = vi_translator_core::live::overlay_state(cfg, &shared.live);
+    vi_translator_core::fork::help_fix::into_state(&mut state);
     let note = json!({
         "unix_ms": now, "utc": linelog::utc_stamp(now), "seq": frame.seq, "captured_unix_ms": linelog::captured_of(frame.seq),
-        "state": vi_translator_core::live::overlay_state(cfg, &shared.live),
+        "state": state,
     });
     let _ = std::fs::write(folder.join(format!("{stem}_tv.json")), serde_json::to_vec(&note).unwrap_or_default());
 }

@@ -484,6 +484,7 @@ fn play_stills(
             linelog::note_captured(n, s.w, s.h);
             let frame = Arc::new(FrameData { w: s.w, h: s.h, rgba: s.rgba.clone(), seq: n });
             crate::fork_sampler::offer(&frame);
+            vi_translator_core::fork::help_fix::watch(&frame);
             *latest.lock().unwrap() = Some(frame);
         }
         let last = stills.last().map(|(_, s)| (s.w, s.h)).unwrap_or((0, 0));
@@ -509,6 +510,7 @@ fn play_tail(n: &mut u64, t0: Instant, fps: f64, rate: f64, tail_s: f64, (w, h):
         linelog::note_captured(*n, w, h);
         let frame = Arc::new(FrameData { w, h, rgba: black.clone(), seq: *n });
         crate::fork_sampler::offer(&frame);
+        vi_translator_core::fork::help_fix::watch(&frame);
         *latest.lock().unwrap() = Some(frame);
     }
 }
@@ -657,6 +659,7 @@ fn replay(source: &Source, o: &ReplayOptions) -> anyhow::Result<()> {
                     let frame = Arc::new(FrameData { w, h, rgba: buf, seq: n });
                     // (the dialogue sampler as at the capture's publish point: on with `--sampler`, to measure what it costs)
                     crate::fork_sampler::offer(&frame);
+                    vi_translator_core::fork::help_fix::watch(&frame);
                     *latest.lock().unwrap() = Some(frame);
                 }
                 let played = n;

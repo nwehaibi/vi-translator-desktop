@@ -34,6 +34,8 @@
 //! - `hud`: this copy's own overlays on Xbox beside the subtitles: the prompts in the scene ("Ⓨ ⋮ FRIDGE"), a
 //!   vehicle's card (dark or light, one row or several, each of its pages), and the bottom right's prompts as 1.6.5 read
 //!   them, drawn only when the buttons page shows none;
+//! - `help_fix`: GTA VI's help box on Xbox known by its letters, not the scene under it: read once, in its own rows,
+//!   its translation up while its letters are there and off with them; a box read before known again at once;
 //! - `contain`: this copy's parts on the reading's path held apart from it (a fault in one turns that part off for the
 //!   session, logged; the original's reading goes on);
 //! - `xbox_icons`: Xbox's button icons as the game draws them (a light shape in a black outline: a disc, a held one's
@@ -46,6 +48,7 @@ pub mod advise;
 pub mod contain;
 pub mod cpu;
 pub mod evidence;
+pub mod help_fix;
 pub mod hud;
 pub mod linelog;
 pub mod page_cards;
