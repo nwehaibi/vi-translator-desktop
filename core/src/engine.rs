@@ -2006,6 +2006,7 @@ impl Reader {
                         match chat_v {
                             Some(cv) => {
                                 *ctx.live.phone_seen.lock().unwrap() = Some(now);
+                                crate::fork::phone_fix::bubble_found(f, chat); // fork: its picture kept for the frames its search misses it (fork/phone_fix.rs)
                                 let v = serde_json::json!({ "chat": cv });
                                 if up.as_ref() != Some(&v) {
                                     crate::fork::evidence::phone_state(&v, fork_bubble.into_iter().collect()); // fork: measurement log
@@ -2019,11 +2020,16 @@ impl Reader {
                                 // (not while the phone is read whole — `phone_whole` puts its chat up and takes it down: cleared
                                 // here too, its chat went off and on again every time it was sent anew, a blink every couple of
                                 // seconds)
+                                // fork: a bubble its search missed, still in its place, is seen (fork/phone_fix.rs `bubble_still_there`)
+                                if !phone_read && chat.is_none() && up.as_ref().is_some_and(|v| v.get("chat").is_some()) && crate::fork::phone_fix::bubble_still_there(f) {
+                                    *ctx.live.phone_seen.lock().unwrap() = Some(now); // fork
+                                }
                                 let gone = !phone_read && ctx.live.phone_seen.lock().unwrap().is_none_or(|t| now.saturating_duration_since(t) > Duration::from_millis(300));
                                 if gone && up.is_some() {
                                     crate::fork::evidence::phone_state(&serde_json::Value::Null, Vec::new()); // fork: measurement log (put away)
                                     *up = None;
                                     *ctx.live.chat_read.lock().unwrap() = None;
+                                    crate::fork::phone_fix::bubble_gone(); // fork: its picture not kept
                                     ctx.live.phone_active.store(false, std::sync::atomic::Ordering::Relaxed);
                                     ctx.sink.emit("phone", serde_json::Value::Null);
                                 }

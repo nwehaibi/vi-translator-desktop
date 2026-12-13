@@ -534,6 +534,51 @@ fn bar_beside(f: &crate::frame::FrameData, xs: (f64, f64), cy: f64, r: f64, bg: 
     n > 0 && like * 10 >= n * 7
 }
 
+/// The message bubble last found (chat.rs `find_bubble`, with a translation up): the inside of its box and its
+/// picture there (screens.rs `region_sig`), for the frames its search misses it.
+static BUBBLE_AT: Mutex<Option<(crate::screens::Rect, Vec<u8>)>> = Mutex::new(None);
+
+/// The inside of a bubble's box, its picture taken there: the box as found takes in some of the scene round it, up to
+/// 18 px (a box 198 to 216 wide for the same notice), and the scene moves. Measured on the field's notice
+/// ("Lucia / Couple mins!", 23 frames driving, FORK.md #33): at the box of its last finding, the picture differed by 5
+/// to 12 in the frames the search missed it, and by 0 to 2 inside.
+const INSIDE_X: f64 = 0.12;
+const INSIDE_Y: f64 = 0.15;
+
+fn bubble_inside(f: &crate::frame::FrameData, r: (u32, u32, u32, u32)) -> crate::screens::Rect {
+    let (w, h) = (f.w.max(1) as f64, f.h.max(1) as f64);
+    let (x, y, bw, bh) = (r.0 as f64 / w, r.1 as f64 / h, r.2 as f64 / w, r.3 as f64 / h);
+    crate::screens::Rect { x: x + bw * INSIDE_X, y: y + bh * INSIDE_Y, w: bw * (1.0 - 2.0 * INSIDE_X), h: bh * (1.0 - 2.0 * INSIDE_Y) }
+}
+
+/// A bubble found in this frame, its translation up (engine.rs): its picture kept. Nothing with the fixes off.
+pub fn bubble_found(f: &crate::frame::FrameData, rect: Option<(u32, u32, u32, u32)>) {
+    let Some(r) = rect.filter(|_| xbox_pages::fixes()) else { return };
+    contain::run(Part::Phone, || (), || {
+        let inside = bubble_inside(f, r);
+        let sig = crate::screens::region_sig(f, &inside);
+        *BUBBLE_AT.lock().unwrap() = Some((inside, sig));
+    })
+}
+
+/// The bubble its search missed in this frame still in its place: the picture inside its box as when it was last
+/// found (screens.rs `region_same`, 2.0.3's own measure of a region unchanged: under 6). 2.0.3 puts a bubble away
+/// 300 ms after its search last found it (engine.rs), and its search finds the grey notice on an Xbox's stream in
+/// few frames (4 of the 23, the scene's light joined to it: FORK.md #33) — the translation went off and on every
+/// 0.3–0.6 s with the notice steady. Still there, it's seen, and put away 300 ms after it's gone (the notice's own
+/// fading took 0.3 s). False with the fixes off: 2.0.3's way.
+pub fn bubble_still_there(f: &crate::frame::FrameData) -> bool {
+    if !xbox_pages::fixes() {
+        return false;
+    }
+    contain::run(Part::Phone, || false, || BUBBLE_AT.lock().unwrap().as_ref().is_some_and(|(r, sig)| crate::screens::region_same(f, r, sig)))
+}
+
+/// The bubble put away: its picture not kept.
+pub fn bubble_gone() {
+    *BUBBLE_AT.lock().unwrap() = None;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1034,6 +1079,46 @@ mod tests {
         // (off: 2.0.3's own, read whenever it's due)
         xbox_pages::test_active(Some(false));
         assert!(read_now(true) && read_now(false));
+        xbox_pages::test_active(None);
+    }
+
+    #[test]
+    fn fork_a_bubble_its_search_missed_is_seen_while_it_stays_in_its_place() {
+        // (a grey notice at the bottom right over a road, its words dark across it: as the field's "Couple mins!")
+        let bubble = (1686u32, 948u32, 198u32, 108u32);
+        let frame = |road: u8, with_bubble: bool| {
+            let mut f = scene(None);
+            for p in f.rgba.chunks_mut(4) {
+                p[..3].copy_from_slice(&[road, road, road.saturating_sub(10)]);
+            }
+            if with_bubble {
+                let (x0, y0, bw, bh) = bubble;
+                for y in y0..y0 + bh {
+                    for x in x0..x0 + bw {
+                        let words = (y - y0) % 36 > 20 && (x - x0) % 14 < 6 && x > x0 + 20;
+                        let c = if words { 70 } else { 196 };
+                        let i = ((y * f.w + x) * 4) as usize;
+                        f.rgba[i..i + 3].copy_from_slice(&[c, c, c]);
+                    }
+                }
+            }
+            f
+        };
+        xbox_pages::test_active(Some(true));
+        bubble_gone();
+        let found = frame(120, true);
+        assert!(!bubble_still_there(&found), "nothing kept before a bubble was found");
+        bubble_found(&found, Some(bubble));
+        // (the scene round it moved: still there; its box with the road in it, a moment later, or another scene: gone)
+        assert!(bubble_still_there(&frame(150, true)), "the scene round it changed, the notice steady");
+        assert!(!bubble_still_there(&frame(120, false)), "the notice gone");
+        assert!(!bubble_still_there(&frame(30, false)), "another scene");
+        bubble_gone();
+        assert!(!bubble_still_there(&found), "put away: nothing kept");
+        // (with the fixes off, 2.0.3's way: put away 300 ms after its search last found it)
+        xbox_pages::test_active(Some(false));
+        bubble_found(&found, Some(bubble));
+        assert!(!bubble_still_there(&found));
         xbox_pages::test_active(None);
     }
 }
