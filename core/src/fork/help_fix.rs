@@ -147,6 +147,8 @@ struct State {
     /// boxes read before, the latest first
     kept: Vec<Seen>,
     waiting: Option<Waiting>,
+    /// when the help step last waited for a new box's letters to settle (`fresh`)
+    settled: Option<Instant>,
     /// what the log was told last (an event a change)
     told: &'static str,
 }
@@ -603,6 +605,103 @@ pub fn box_up(f: &FrameData) -> bool {
     })
 }
 
+/// Waiting at most this long for the capture's next frame (`fresh`).
+const NEXT_FRAME: Duration = Duration::from_millis(120);
+/// At most one wait for a new box's letters in this long (`fresh`): a scene changing under `find` doesn't hold the
+/// reading up again and again.
+const SETTLE_EVERY: Duration = Duration::from_secs(3);
+
+/// The frame the help step looks at (engine.rs): the latest the capture took (`watch`), not the pass's — a pass can
+/// take a second or more on a slower computer, its frame as old. And a new box to read whose letters aren't settled —
+/// its first row's lit cells not as many as on the frame taken before, within a quarter: fading in, or in the place of
+/// a scene `find` took for a box (dark leaves with the sky between them) — read on the first frame they're settled on,
+/// the capture's next frames waited for (at most `SETTLE` in all, once in `SETTLE_EVERY`), not on a frame it comes out
+/// garbled from, read again only a pass later. The pass's frame while the fixes are off, or no newer one of its size.
+pub fn fresh(f: &Arc<FrameData>) -> Arc<FrameData> {
+    if !on() {
+        return f.clone();
+    }
+    contain::run(Part::Help, || f.clone(), || settle(f))
+}
+
+fn settle(f: &Arc<FrameData>) -> Arc<FrameData> {
+    let size = (f.w, f.h);
+    let (latest, before) = watching(true, |w| (w.latest.clone(), w.before.clone())).unwrap_or((None, None));
+    let mut cur = latest.filter(|l| l.seq > f.seq && (l.w, l.h) == size).unwrap_or_else(|| f.clone());
+    let Some(z) = crate::helpbox::find(&cur.rgba, cur.w, cur.h) else {
+        return cur;
+    };
+    let row = first_row(&cur, z);
+    let mut now = lit(&letters(&cur, row));
+    let then = before.filter(|b| b.seq < cur.seq && (b.w, b.h) == size).map(|b| lit(&letters(&b, row)));
+    if then.is_none_or(|t| alike_lit(t, now)) || !with(|st| st.settled.is_none_or(|t| t.elapsed() >= SETTLE_EVERY) && new_box(st, &cur, z)) {
+        return cur;
+    }
+    let start = Instant::now();
+    with(|st| st.settled = Some(start));
+    let mut frames = 0;
+    while start.elapsed() < SETTLE {
+        let Some(next) = next_frame(&cur, NEXT_FRAME.min(SETTLE.saturating_sub(start.elapsed()))) else {
+            break;
+        };
+        if (next.w, next.h) != size {
+            break;
+        }
+        let was = now;
+        now = lit(&letters(&next, row));
+        cur = next;
+        frames += 1;
+        if alike_lit(was, now) || crate::helpbox::find(&cur.rgba, cur.w, cur.h).is_none() {
+            break;
+        }
+    }
+    if linelog::on() {
+        linelog::emit("help_box", json!({ "what": "settled", "en": null, "more": { "waited_ms": start.elapsed().as_millis() as u64, "frames": frames, "lit": now } }));
+    }
+    cur
+}
+
+/// The cells of `l` as light as a letter's.
+fn lit(l: &Letters) -> usize {
+    l.cells.iter().filter(|&&c| c >= LIT_LEAST).count()
+}
+
+/// Two frames' lit cells in a box's first row the same within a quarter of the more (`FLIPS` at least: the stream's
+/// noise, a scene moving a little under a look-alike).
+fn alike_lit(a: usize, b: usize) -> bool {
+    a.abs_diff(b) < FLIPS.max(a.max(b) / 4)
+}
+
+/// Would `look_in` read a box at `z` on `f`: not the box up still there (and not grown), nor one read before seen again.
+fn new_box(st: &State, f: &FrameData, z: Zone) -> bool {
+    if let Some(up) = &st.up {
+        let kept = still(&up.whole, &letters(f, up.whole.letters.rect));
+        if kept && (up.past || !continues(f, up.whole.letters.rect, up.whole.hi, up.pitch, up.ground)) {
+            return false;
+        }
+    }
+    !st.kept.iter().any(|k| {
+        k.zone == z
+            && still(&k.head, &letters(f, k.head.letters.rect))
+            && still(&k.whole, &letters(f, k.whole.letters.rect))
+            && !continues(f, k.whole.letters.rect, k.whole.hi, k.pitch, k.ground)
+    })
+}
+
+/// The capture's next frame after `cur` (`watch`), waited for at most `most`.
+fn next_frame(cur: &Arc<FrameData>, most: Duration) -> Option<Arc<FrameData>> {
+    let start = Instant::now();
+    loop {
+        if let Some(l) = watching(true, |w| w.latest.clone()).flatten().filter(|l| l.seq > cur.seq) {
+            return Some(l);
+        }
+        if start.elapsed() >= most {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(4));
+    }
+}
+
 fn look_in(st: &mut State, f: &FrameData, found: Option<Zone>) -> Look {
     // the box up, its letters where they were (`find` may have missed it on this frame), and it hasn't grown
     if let Some(up) = st.up.take() {
@@ -672,6 +771,8 @@ struct Watch {
     shown: Option<Arc<Shown>>,
     /// the latest frame taken, and the latest decided on
     latest: Option<Arc<FrameData>>,
+    /// the frame taken before the latest (`fresh`: a new box's letters still lighting up)
+    before: Option<Arc<FrameData>>,
     seq: u64,
     /// boxes given a translation before, the latest first
     known: Vec<Arc<Shown>>,
@@ -781,7 +882,9 @@ pub fn watch(f: &Arc<FrameData>) {
     }
     contain::run(Part::Help, || (), || {
         let _ = watching(false, |w| {
-            w.latest = Some(f.clone());
+            if w.latest.as_ref().is_none_or(|l| l.seq != f.seq) {
+                w.before = w.latest.replace(f.clone());
+            }
             // (each frame once: the reading's pass may have decided on it already)
             if w.live && f.seq != w.seq {
                 decide(w, f);
@@ -1426,6 +1529,58 @@ mod tests {
         reset();
         read(&dark(0.6), ZONE, Some(&the_box("Hold B to crou.", 2, 260, false)));
         assert!(known_en(&look(&dark(1.0), found(&dark(1.0)))).is_none());
+        xbox_pages::test_active(None);
+    }
+
+    #[test]
+    fn fork_the_help_step_looks_at_the_latest_frame_a_new_box_once_its_letters_settle() {
+        xbox_pages::test_active(Some(true));
+        let dark = |fade: f64, seq: u64| taken(boxed(scene(30, 1, 0), &WORDS, 2, INK, 260, fade, None), seq);
+        let waited = || with(|st| st.settled.is_some());
+        // (the box all there on the capture's last two frames: the latest, no wait)
+        reset();
+        let pass = dark(1.0, 1);
+        watch(&dark(1.0, 2));
+        watch(&dark(1.0, 3));
+        assert_eq!(fresh(&pass).seq, 3);
+        assert!(!waited());
+        // (no box on the latest: the latest, no wait)
+        reset();
+        watch(&taken(scene(30, 1, 0), 2));
+        watch(&taken(scene(30, 1, 0), 3));
+        assert_eq!(fresh(&pass).seq, 3);
+        assert!(!waited());
+        // (a new box's letters lighting up between the last two frames: the capture's next frame waited for — none
+        // comes here: NEXT_FRAME, not more —, then the latest)
+        reset();
+        watch(&dark(0.4, 2));
+        watch(&dark(1.0, 3));
+        let start = Instant::now();
+        assert_eq!(fresh(&pass).seq, 3);
+        let took = start.elapsed();
+        assert!(waited());
+        assert!(took >= NEXT_FRAME && took < SETTLE + Duration::from_secs(2), "{took:?}");
+        // (again within SETTLE_EVERY: not waited for again)
+        let once = with(|st| st.settled);
+        assert_eq!(fresh(&pass).seq, 3);
+        assert_eq!(with(|st| st.settled), once);
+        // (the box up, read: known, not waited for)
+        reset();
+        read_in(&pass, the_box("Hold B to crouch.", 2, 260, false));
+        watch(&dark(0.4, 2));
+        watch(&dark(1.0, 3));
+        assert_eq!(fresh(&pass).seq, 3);
+        assert!(!waited());
+        // (only a frame of the pass's size)
+        reset();
+        watch(&taken(FrameData { w: 1280, h: 720, rgba: vec![0; 1280 * 720 * 4], seq: 3 }, 3));
+        assert_eq!(fresh(&pass).seq, 1);
+        // (the Xbox layer off: the pass's frame, nothing kept)
+        reset();
+        xbox_pages::test_active(Some(false));
+        watch(&dark(1.0, 3));
+        assert!(Arc::ptr_eq(&fresh(&pass), &pass));
+        assert!(WATCH.with(|s| s.borrow().is_none()));
         xbox_pages::test_active(None);
     }
 

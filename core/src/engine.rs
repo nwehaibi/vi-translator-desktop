@@ -2088,6 +2088,7 @@ impl Reader {
             if crate::fork::subs_first::early() {
                 // fork: the subtitles read first: the help box with the rest of the pass (fork/subs_first.rs)
             } else if let (true, Some(f), Some(ocr)) = (help_on, frame, ocr_now) {
+                let f = &crate::fork::help_fix::fresh(f); // fork: on Xbox the latest frame, a new box read once its letters settle (fork/help_fix.rs)
                 let zone = crate::helpbox::find(&f.rgba, f.w, f.h);
                 let fork_look = crate::fork::help_fix::look(f, zone); // fork: the box known by its letters on Xbox (fork/help_fix.rs)
                 let zone = fork_look.zone(zone); // fork: (the box up kept over a frame `find` missed it in; none while a new one lights up)
