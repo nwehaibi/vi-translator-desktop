@@ -487,6 +487,19 @@ mod tests {
         assert_eq!(k["kind"], "mapindex", "{k}");
     }
 
+    #[test]
+    fn fork_the_help_box_isnt_up_on_the_originals_map_frames() {
+        // (the layer's map index has its title read as the script has it there: its column of filters where the help
+        // box's padding would be, never black — fork/help_fix.rs's box_up)
+        test_active(Some(true));
+        for name in ["map_box.png", "map_index_box.png", "map_index_fog.png", "map_plain.png"] {
+            for xbox in [false, true] {
+                assert!(!crate::fork::help_fix::box_up(&frame(name, xbox)), "{name}, the Xbox's levels: {xbox}");
+            }
+        }
+        test_active(None);
+    }
+
     /// The layer's checks, by name, from a page of the test's own.
     fn probe(layer: bool) -> Pages {
         let test = r#";pages.add({ id: "t_probe", present(f) {

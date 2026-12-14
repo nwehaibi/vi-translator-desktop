@@ -168,6 +168,17 @@
   globalThis.__fork_name_selected = nameSelected; // (for this copy's tests)
   // (this copy's fixes over the layer: on unless turned off for comparing, fork-settings.json's xbox_fixes_off)
   const fixes = typeof __fork_fixes === "undefined" || __fork_fixes !== false;
+  // (the map's index found by its pixels has its title read to make sure, by the reader of the pages — PaddleOCR:
+  // about a second on a slower computer, again every two seconds while a look-alike stays, dark leaves with the sky
+  // between them. With the help box all there at the top left — black where the index has its column of filters
+  // (fork/help_fix.rs) — it isn't the index: its title isn't read, and the help box's translation doesn't wait for it)
+  if (fixes && typeof pauseWords === "function" && typeof __fork_help_box === "function") {
+    const dev = pauseWords;
+    pauseWords = function (f, k, page) {
+      if (k && k.kind === "mapindex" && __fork_help_box()) return false;
+      return dev.apply(this, arguments);
+    };
+  }
   // (Xbox's bumpers either side of a row of tabs, "LB" and "RB", and its triggers, "LT" and "RT": a PlayStation's L1
   // and R1 are pictures there, Xbox's are their letters, read as two more tabs — and drawn so on the TV. No tab of
   // the game's is named so)

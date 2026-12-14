@@ -78,6 +78,9 @@ mod tests {
     /// still counts as text there — else the line went down after one pass and came back on the next, a blink.)
     #[test]
     fn fork_a_misreading_of_the_line_up_neither_goes_up_nor_takes_it_down_with_the_quick_clear_on() {
+        // (the reader's passes are the measurement log's figures of each second, the whole process's: one at a time with
+        // its tests, as theirs count only their own passes)
+        let _g = crate::fork::linelog::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         use crate::config::Config;
         use crate::engine::{self, AreaRead, Context, Input};
         use crate::live::Live;

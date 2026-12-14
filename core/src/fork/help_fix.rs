@@ -591,6 +591,18 @@ pub fn look(f: &FrameData, found: Option<Zone>) -> Look {
     contain::run(Part::Help, || Look::Original, || with(|st| look_in(st, f, found)))
 }
 
+/// The help box all there at the top left of `f`: `find` sees a box, and its left padding is its own ground — 98%
+/// opaque, black (`BOX_IN`). For the Xbox layer's map index (gta6.fork.js): where the box's padding is, the index has
+/// its column of filters, dark blue with icons (71 there on the player's frame of an index, 120 to 125 on the original's
+/// frames of the map), never this dark. Dark leaves with the sky between them pass the index's pixel checks, and its title is then read to make sure
+/// — about a second on a slower computer, the help box's translation waiting behind it. Nothing while the fixes are
+/// off; nothing kept.
+pub fn box_up(f: &FrameData) -> bool {
+    on() && contain::run(Part::Help, || false, || {
+        crate::helpbox::find(&f.rgba, f.w, f.h).is_some_and(|z| left_ground(f, first_row(f, z)) <= BOX_IN)
+    })
+}
+
 fn look_in(st: &mut State, f: &FrameData, found: Option<Zone>) -> Look {
     // the box up, its letters where they were (`find` may have missed it on this frame), and it hasn't grown
     if let Some(up) = st.up.take() {
@@ -1154,6 +1166,71 @@ mod tests {
             }
         }
         panic!("not read");
+    }
+
+    /// The map's index where the help box would be: its column of filters, dark blue, with an icon (a lit square), its
+    /// panel, and a row's words in it.
+    fn filters() -> FrameData {
+        let mut f = scene(30, 1, 0);
+        let w = f.w;
+        {
+            let mut put = |(x0, y0, x1, y1): (u32, u32, u32, u32), c: [u8; 3]| {
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        let i = ((y * w + x) * 4) as usize;
+                        f.rgba[i..i + 3].copy_from_slice(&c);
+                    }
+                }
+            };
+            put((17, 100, 88, 520), [22, 28, 52]);
+            put((115, 100, 500, 970), [22, 28, 52]);
+            put((44, 292, 68, 316), [230, 230, 230]);
+            for at in WORDS {
+                put((150 + at, 297, 153 + at, 315), [230, 230, 230]);
+            }
+        }
+        f
+    }
+
+    /// Pixels only: no text read.
+    struct NoText;
+    impl crate::ocr::TextEngine for NoText {
+        fn read(&self, _: &[u8], _: u32, _: u32) -> anyhow::Result<Vec<crate::ocr::RawWord>> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[test]
+    fn fork_the_help_box_all_there_is_up_and_the_map_index_title_isnt_read_under_it() {
+        xbox_pages::test_active(Some(true));
+        // up: the box all there, over a dark, a mid or a light scene. Not: the scene alone, the box halfway in over a
+        // light scene, the map index's column of filters in its place (`find` sees a box there)
+        for ground in [20u8, 120, 190] {
+            assert!(box_up(&boxed(scene(ground, 1, 0), &WORDS, 2, 205, 445, 1.0, None)), "{ground}");
+            assert!(!box_up(&scene(ground, 1, 0)), "{ground}");
+        }
+        assert!(!box_up(&boxed(scene(190, 1, 0), &WORDS, 2, 205, 445, 0.5, None)));
+        let index = filters();
+        assert!(crate::helpbox::find(&index.rgba, index.w, index.h).is_some());
+        assert!(!box_up(&index));
+        // the Xbox layer's map index: its title isn't read under the box (none kept of it), and is as the script has it
+        // otherwise (read, nothing found: a look-alike)
+        let probe = r#";pages.add({ id: "t_words", present(f) {
+            const page = {};
+            return { ok: !!pauseWords(f, { kind: "mapindex" }, page), read: !!page.words };
+        } });"#;
+        let pages = crate::pagescript::Pages::load(&format!("{}\n{probe}", xbox_pages::with_layer(include_str!("../../pages/gta6.js")))).expect("loads");
+        let ocr = crate::ocr::Ocr::with_engine(Box::new(NoText));
+        let words = |f: &FrameData| pages.present("t_words", f, &ocr).expect("the probe");
+        let up = boxed(scene(120, 1, 0), &WORDS, 2, 205, 445, 1.0, None);
+        assert_eq!(words(&up), json!({ "ok": false, "read": false }));
+        assert_eq!(words(&scene(120, 1, 0)), json!({ "ok": false, "read": true }));
+        assert_eq!(words(&index), json!({ "ok": false, "read": true }));
+        // the fixes off: the script's way
+        xbox_pages::test_active(Some(false));
+        assert!(!box_up(&up));
+        assert_eq!(words(&up), json!({ "ok": false, "read": true }));
+        xbox_pages::test_active(None);
     }
 
     #[test]

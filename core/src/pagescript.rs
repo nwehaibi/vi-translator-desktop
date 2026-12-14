@@ -399,6 +399,7 @@ impl Pages {
             g.set("__fork_xbox_icon_at", Function::new(ctx.clone(), |rect: String| with_frame(|f, _| crate::fork::xbox_icons::script_icon_at(f, &rect)).unwrap_or_default())?)?; // fork
             g.set("__fork_xbox_prompts", Function::new(ctx.clone(), |rect: String, opts: String| with_frame(|f, _| crate::fork::xbox_icons::script_prompts(f, &rect, &opts)).unwrap_or_else(|| "[]".into()))?)?; // fork
             g.set("__fork_xbox_words", Function::new(ctx.clone(), |rect: String, opts: String| with_frame(|f, ocr| ocr.map(|o| crate::fork::xbox_icons::script_words(f, o, &rect, &opts))).flatten().unwrap_or_else(|| r#"{"text":"","words":[]}"#.into()))?)?; // fork
+            g.set("__fork_help_box", Function::new(ctx.clone(), || with_frame(|f, _| crate::fork::help_fix::box_up(f)).unwrap_or(false))?)?; // fork: the help box up, for the Xbox layer's map index (fork/help_fix.rs)
             // (text helpers: bounded input, and "nothing" once the call is out of time, like the frame helpers)
             g.set("__letters", Function::new(ctx.clone(), |s: String| text_helper(&s, 4096, String::new(), || crate::screens::letters(&s)))?)?;
             g.set("__lang", Function::new(ctx.clone(), || crate::screens::words_lang())?)?;
