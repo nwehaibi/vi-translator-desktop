@@ -178,7 +178,8 @@ fn ended_event(area: &str, t: &Track, how: &str, by: Option<u64>) -> serde_json:
 /// The pass is over (`frame`: the frame it read): each area's reading this pass makes its line's timeline,
 /// with the unread-text finder's look at the frame.
 pub fn pass_end(frame: Option<&FrameData>) {
-    if !linelog::on() {
+    // (the early part of a pass whose subtitles are read first: the pass ends with the rest of it; fork/subs_first.rs)
+    if !linelog::on() || crate::fork::subs_first::early() {
         return;
     }
     let t0 = Instant::now();

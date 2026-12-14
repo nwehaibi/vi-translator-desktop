@@ -28,6 +28,9 @@
 //!   their picture is the same (the original's own rule for the page's lines);
 //! - `page_cards`: on Xbox, a followed page's cards (the map's objective card, the place's box) watched as its lines
 //!   are: a card whose picture changed has the page read again at once (what's shown stays until that read replaces it);
+//! - `page_follow`: on Xbox, a followed page read slowly (PaddleOCR): not read again for its picture moving or the 3 s
+//!   alone that soon after a slow read; a read of it watched on each frame the capture takes, the page taken off the TV
+//!   the moment it closes (the read's rest skipped, its result dropped), put back if the script says it's still up;
 //! - `phone_fix`: the phone on Xbox, over 2.0.3's own (read whole): "BACK" alone a phone only of a light shaped like a
 //!   phone's screen; a message's notice as narrow as its words; a map pin's card under the chat's bar; the chat's
 //!   picture and name on the TV, its bubbles clear of the dialogue and whole (with web/common.js);
@@ -43,6 +46,12 @@
 //! - `xbox_icons`: Xbox's button icons as the game draws them (a light shape in a black outline: a disc, a held one's
 //!   ring, a bumper, the D-pad), and the prompts they make with the words beside them, for the layer's buttons page and
 //!   the prompts over the scene;
+//! - `quick_clear`: a subtitle's Arabic gone with its English on an Xbox (Clear after itself, not the original's 250 ms
+//!   floor), on by default, with its switch;
+//! - `subs_first`: the subtitles read first on each frame on an Xbox, before the pages, the phone and the help box (none
+//!   while a page is up), on by default, with its switch;
+//! - `garbled`: a subtitle's misreading on an Xbox ("staff Men be Hey no": its name, marks and first word lost, the
+//!   reader not sure of it, the memory not knowing it) left out as a reading of no words, on by default, with its switch;
 //! - `evidence`: evidence for the field tests (the state each TV is sent, a page's checks, the phone's pieces
 //!   as read, in the measurement log; a moment marked, its frames and states saved by the app).
 
@@ -50,15 +59,19 @@ pub mod advise;
 pub mod contain;
 pub mod cpu;
 pub mod evidence;
+pub mod garbled;
 pub mod help_fix;
 pub mod hud;
 pub mod linelog;
 pub mod page_cards;
+pub mod page_follow;
 pub mod page_keep;
 pub mod phone_fix;
 pub mod presence;
+pub mod quick_clear;
 pub mod read_safe;
 pub mod settings;
+pub mod subs_first;
 pub mod timeline;
 pub mod tv_levels;
 pub mod tv_timing;

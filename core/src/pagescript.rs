@@ -1378,6 +1378,10 @@ struct OcrOpts {
 /// `f.ocr(rect, opts)`: the text in a rectangle, cleaned, and its words (frame pixels).
 fn helper_ocr(rect: &str, opts: &str) -> String {
     const NONE: &str = r#"{"text":"","words":[]}"#;
+    // fork: on Xbox, a page that closed while it's read: the rest of its OCR skipped (fork/page_follow.rs)
+    if crate::fork::page_follow::aborted() {
+        return NONE.into();
+    }
     let (Ok(r), Ok(o)) = (serde_json::from_str::<PxRect>(rect), serde_json::from_str::<OcrOpts>(opts)) else { return NONE.into() };
     with_frame(|f, ocr| {
         let Some(ocr) = ocr else { return NONE.to_string() };

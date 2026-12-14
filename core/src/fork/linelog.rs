@@ -675,7 +675,8 @@ thread_local! {
 
 /// A reading pass starts (its first part: what comes before the pages).
 pub fn pass_start() {
-    if on() {
+    // (the rest of a pass whose subtitles were read first: one pass, begun with its early part; fork/subs_first.rs)
+    if on() && !crate::fork::subs_first::continuing() {
         let now = Instant::now();
         STAGE.with(|s| *s.borrow_mut() = Some(("setup", now)));
         PASS.with(|p| {
@@ -745,7 +746,8 @@ pub fn stage(name: &'static str) {
 
 /// A pass of the reading (every area, the pages, the phone) took `ms`.
 pub fn pass_sample(ms: f64) {
-    if !on() {
+    // (the early part of a pass whose subtitles are read first: the pass is sampled with the rest of it)
+    if !on() || crate::fork::subs_first::early() {
         return;
     }
     PASS.with(|p| {

@@ -49,6 +49,15 @@ pub fn follow(source: &str) {
     update();
 }
 
+/// The source in use an Xbox, as the reading pass last saw it (whatever the switch).
+pub fn on_xbox() -> bool {
+    // (in a test: as the test's own thread sets it, else not, whatever source another test's thread follows)
+    #[cfg(test)]
+    return TEST_XBOX.with(|c| c.get()).unwrap_or(false);
+    #[cfg(not(test))]
+    XBOX.load(Ordering::Relaxed)
+}
+
 /// The layer on now: the switch on and an Xbox the source.
 pub fn active() -> bool {
     #[cfg(test)]
@@ -67,6 +76,17 @@ thread_local! {
 #[cfg(test)]
 pub(crate) fn test_active(on: Option<bool>) {
     TEST_ACTIVE.with(|c| c.set(on));
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_XBOX: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// A test's own thread as if the source were an Xbox or not (`on_xbox`).
+#[cfg(test)]
+pub(crate) fn test_xbox(on: Option<bool>) {
+    TEST_XBOX.with(|c| c.set(on));
 }
 
 fn wanted(switch: bool, source_is_xbox: bool) -> bool {

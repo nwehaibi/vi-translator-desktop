@@ -134,6 +134,10 @@ pub fn page_summary(s: &Value) -> Value {
         "cards": s["cards"].as_array().map(|a| a.iter().map(|c| json!({
             "rect": rect(&c["rect"]), "title": [ex(&c["title_en"]), ex(&c["title_ar"])], "text": [ex(&c["text_en"]), ex(&c["text_ar"])],
             "rows": c["rows"].as_array().map(|r| r.iter().map(|x| json!([ex(&x["en"]), ex(&x["ar"]), ex(&x["value_en"]), ex(&x["value_ar"])])).collect::<Vec<_>>()).unwrap_or_default(),
+            // (its short lines after their icons — "EMPTY PARKING SPOT" under a garage's name, the card's only words —
+            // and its heading: without them a card of short lines was logged empty, 12-12 18:31)
+            "sub": c["sub"].as_array().map(|r| r.iter().map(|x| json!([ex(&x["en"]), ex(&x["ar"]), x["icon"].as_str().is_some_and(|i| !i.is_empty())])).collect::<Vec<_>>()).unwrap_or_default(),
+            "head": [ex(&c["head_en"]), ex(&c["head_ar"])],
         })).collect::<Vec<_>>()).unwrap_or_default(),
     })
 }
@@ -426,6 +430,23 @@ mod tests {
         assert_eq!((w["ms"].as_f64(), w["reader"].as_str(), w["lines"].as_u64(), w["title"].as_str()), (Some(1234.0), Some("paddle"), Some(7), Some("Brian")));
         assert_eq!(w["items"][0], json!({ "k": "msg", "from": "Brian", "en": "Package dropped", "emojis": 1 }));
         assert_eq!(w["items"].as_array().map(Vec::len), Some(2));
+    }
+
+    #[test]
+    fn fork_a_cards_short_lines_and_heading_are_logged_with_its_page() {
+        // (the player's garage at 18:31: its name, no sentence, one short line after its icon)
+        let card = crate::screens::Card {
+            title_en: "PORT GELLHORN STATION GARAGE".into(),
+            title_ar: "PORT GELLHORN STATION GARAGE".into(),
+            sub: vec![crate::screens::CardLine { en: "EMPTY PARKING SPOT".into(), ar: "مكان وقوف سيارات شاغر".into(), icon: "data:image/png;base64,AA".into(), ..Default::default() }],
+            head_en: "DUNK'S ROBBERY TIPS".into(),
+            ..Default::default()
+        };
+        let l = crate::screens::ScreenLayout { id: "gta6_pause".into(), cards: vec![card], ..Default::default() };
+        let v = page_summary(&serde_json::to_value(&l).unwrap());
+        assert_eq!(v["cards"][0]["text"], json!(["", ""]));
+        assert_eq!(v["cards"][0]["sub"], json!([["EMPTY PARKING SPOT", "مكان وقوف سيارات شاغر", true]]));
+        assert_eq!(v["cards"][0]["head"], json!(["DUNK'S ROBBERY TIPS", ""]));
     }
 
     #[test]

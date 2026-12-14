@@ -849,6 +849,211 @@ pub fn read(f: &FrameData, zone: Zone, hb: Option<&HelpBox>) {
     })
 }
 
+// ------------------------------------------------- 12-12: a word's own letters taken for an icon in it (C3)
+
+/// What one read of the box saw of its icons (`reading`, the help step's thread, while `helpbox::read` runs): the
+/// frame, the reader's words line by line, and each shape the original took for an icon.
+struct Reading {
+    f: Arc<FrameData>,
+    words: Vec<(String, Zone)>,
+    icons: Vec<Candidate>,
+}
+
+/// A shape `helpbox::read` took for an icon: where, which of its tests it passed (solid, coloured, a tall side, where
+/// the reader read no word, dim colour, grey), and what this copy made of it — inside a word: the word, the Xbox
+/// button found there, whether the word has room for it, kept or not.
+struct Candidate {
+    rect: Zone,
+    why: [bool; 6],
+    fill: f64,
+    word: Option<String>,
+    button: Option<&'static str>,
+    room: Option<bool>,
+    outside: Option<u32>,
+    kept: bool,
+}
+
+thread_local! {
+    static READING: std::cell::RefCell<Option<Reading>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Each box's picture logged once (its words with it), at most this many a session: the log stays light.
+const CROPS: usize = 40;
+
+/// The original's read of the box in `f` (`read`): its icons as this copy has them (`icons_in_words`), and what it saw
+/// of them logged — the reader's words and their boxes, each shape taken for an icon and why, and the box's picture
+/// (once a box) — whenever one was.
+pub fn reading(f: &Arc<FrameData>, read: impl FnOnce() -> Option<HelpBox>) -> Option<HelpBox> {
+    READING.with(|r| *r.borrow_mut() = Some(Reading { f: f.clone(), words: Vec::new(), icons: Vec::new() }));
+    let hb = read();
+    let seen = READING.with(|r| r.borrow_mut().take());
+    if let Some(s) = seen.filter(|s| !s.icons.is_empty() && linelog::on()) {
+        contain::run(Part::Help, || (), || log_icons(&s, hb.as_ref()));
+    }
+    hb
+}
+
+/// A shape `helpbox::read` took for an icon, and why (evidence only).
+pub fn why(rect: Zone, why: [bool; 6], fill: f64) {
+    READING.with(|r| {
+        if let Some(s) = r.borrow_mut().as_mut() {
+            s.icons.push(Candidate { rect, why, fill, word: None, button: None, room: None, outside: None, kept: true });
+        }
+    });
+}
+
+/// The icons `helpbox::read` found on the line at `t` whose words are `words` (frame pixels), before it splits a word
+/// one is in ("Crouchand": the reader ran a word across an icon). On Xbox the stream's letters are soft and run into
+/// each other, and a line with no letter below it has its height from its capitals' top to its foot: a word's own
+/// letters there — "th|is", "veh|icle", "h|ere", "M|oses", seen in the player's 12-12 session — make a shape a line
+/// high, with a letter's stem down all of it (the original's "a button's solid side"), and are taken for an icon. The
+/// box then had an icon's slot in its words and no translation. So here a shape inside a word the reader read whole
+/// (two letters or more, the shape not most of it) is an icon only if it is an Xbox button's (`xbox_icons::at`, the
+/// game's way of drawing them: a light shape closed in by a black outline) or the word is wider than its letters by
+/// most of the shape (an icon the reader ran its word across). The rest as the original has them: a shape between
+/// words, or a word the shape is most of.
+pub fn icons_in_words(icons: &mut Vec<Zone>, t: u32, words: &[crate::ocr::Word]) {
+    let dropped = READING.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        let Some(s) = cell.as_mut() else { return Vec::new() };
+        s.words.extend(words.iter().map(|w| (w.text.clone(), w.rect)));
+        if !on() {
+            return Vec::new();
+        }
+        contain::run(Part::Help, Vec::new, || in_words(s, icons, t, words))
+    });
+    if !dropped.is_empty() {
+        icons.retain(|r| !dropped.contains(r));
+    }
+}
+
+/// The icons `helpbox::read` kept, its lines read (`lines`, frame pixels): on Xbox, a shape that starts past the box's
+/// end is the scene's, not an icon. The game draws the box round its text, 14 px past its longest line (1080p), its
+/// ground 81–98% opaque: nothing of the scene through it is light enough for a shape — but the original reads on to a
+/// line's pitch past the text where it found no edge of the box, and the stream's soft edge, over a scene about as dark
+/// as the box, shows none: shapes of the scene there were taken for icons (the player's "stamina ⟦1⟧", "oses ⟦6⟧ ⟦7⟧";
+/// the help replay's "map ⟦1⟧" and "destination. ⟦2⟧" over a dark red wall, "stamina. ⟦4⟧ ⟦5⟧" over trees). The box's
+/// text ends at its lines' last words (two letters or more, on lines of four letters or more: not the scene's specks the
+/// reader read); then each shape from left to right: one starting further past it than a word's space and a little (11
+/// px) is outside the box unless it is an Xbox button's — one inside takes the box's end on past it (two icons ending a
+/// line).
+pub fn icons_past_box(icons: &mut Vec<Zone>, lines: &[Vec<crate::ocr::Word>]) {
+    let dropped = READING.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        let Some(s) = cell.as_mut() else { return Vec::new() };
+        if !on() || icons.is_empty() {
+            return Vec::new();
+        }
+        contain::run(Part::Help, Vec::new, || past_box(s, icons, lines))
+    });
+    if !dropped.is_empty() {
+        icons.retain(|r| !dropped.contains(r));
+    }
+}
+
+/// The icons past the box's end (see `icons_past_box`), each noted in `s`.
+fn past_box(s: &mut Reading, icons: &[Zone], lines: &[Vec<crate::ocr::Word>]) -> Vec<Zone> {
+    let letters = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).count();
+    let text = lines.iter().filter(|l| l.iter().map(|w| letters(&w.text)).sum::<usize>() >= 4).flatten().filter(|w| letters(&w.text) >= 2);
+    let Some(mut end) = text.map(|w| w.rect.0 + w.rect.2).max() else { return Vec::new() };
+    let pad = (PADDING_IN * scale(&s.f)).round() as u32;
+    let mut order = icons.to_vec();
+    order.sort_by_key(|r| r.0);
+    let mut dropped = Vec::new();
+    for r in order {
+        if r.0 < end + pad {
+            end = end.max(r.0 + r.2);
+            continue;
+        }
+        let button = super::xbox_icons::at(&s.f, r).filter(|i| i.kind.button()).map(|i| i.kind.name());
+        if let Some(c) = s.icons.iter_mut().find(|c| c.rect == r) {
+            (c.button, c.outside, c.kept) = (button, Some(end + pad), button.is_some());
+        }
+        match button {
+            Some(_) => end = end.max(r.0 + r.2),
+            None => dropped.push(r),
+        }
+    }
+    dropped
+}
+
+/// A word's letters, as wide as letters go (a mark half a letter).
+fn letters_in(text: &str) -> f64 {
+    text.chars().map(|c| if c.is_alphanumeric() { 1.0 } else if c.is_whitespace() { 0.0 } else { 0.5 }).sum()
+}
+
+/// The icons of the line at `t` this copy doesn't take (see `icons_in_words`), each noted in `s`.
+fn in_words(s: &mut Reading, icons: &[Zone], t: u32, words: &[crate::ocr::Word]) -> Vec<Zone> {
+    let mid = |r: &Zone| r.0 + r.2 / 2;
+    let holds = |w: &crate::ocr::Word, r: &Zone| mid(r) > w.rect.0 && mid(r) < w.rect.0 + w.rect.2;
+    let line: Vec<&Zone> = icons.iter().filter(|r| r.1 == t).collect();
+    // (a letter's width on this line: its words with no shape in them; too few letters for it, none)
+    let plain: Vec<&crate::ocr::Word> = words.iter().filter(|w| !line.iter().any(|r| holds(w, r))).collect();
+    let (wide, n) = plain.iter().fold((0.0, 0.0), |(a, b), w| (a + w.rect.2 as f64, b + letters_in(&w.text)));
+    let per_letter = (n >= 8.0).then(|| wide / n);
+    let mut dropped = Vec::new();
+    for r in line {
+        let Some(wd) = words.iter().find(|w| holds(w, r)) else { continue };
+        let letters = wd.text.chars().filter(|c| c.is_alphanumeric()).count();
+        // (the original's: a word the shape is most of, or a letter, is the reader's sign for an icon — it goes)
+        if r.2 * 10 >= wd.rect.2 * 6 || letters <= 1 {
+            continue;
+        }
+        let button = super::xbox_icons::at(&s.f, *r).filter(|i| i.kind.button()).map(|i| i.kind.name());
+        let room = per_letter.is_some_and(|p| wd.rect.2 as f64 - letters_in(&wd.text) * p >= 0.8 * r.2 as f64);
+        let kept = button.is_some() || room;
+        if let Some(c) = s.icons.iter_mut().find(|c| c.rect == *r) {
+            (c.word, c.button, c.room, c.kept) = (Some(wd.text.clone()), button, Some(room), kept);
+        }
+        if !kept {
+            dropped.push(*r);
+        }
+    }
+    dropped
+}
+
+/// The `help_icons` event: the box's English as read, the reader's words and their boxes, each shape taken for an
+/// icon (why, and what this copy made of it), and — the first time this English is read, `CROPS` a session at most —
+/// the box's picture (a PNG, frame pixels at `crop`'s place): what to look at when an icon's slot is where none is.
+fn log_icons(s: &Reading, hb: Option<&HelpBox>) {
+    static LOGGED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let words: Vec<serde_json::Value> = s.words.iter().map(|(t, r)| json!([linelog::excerpt(t), [r.0, r.1, r.2, r.3]])).collect();
+    let icons: Vec<serde_json::Value> = s
+        .icons
+        .iter()
+        .map(|c| {
+            let why: Vec<&str> = ["solid", "colour", "tall", "loose", "dim", "grey"].iter().zip(c.why).filter(|(_, on)| *on).map(|(n, _)| *n).collect();
+            json!({ "rect": [c.rect.0, c.rect.1, c.rect.2, c.rect.3], "why": why, "fill": (c.fill * 100.0).round() / 100.0, "word": c.word, "button": c.button, "room": c.room, "outside": c.outside, "kept": c.kept })
+        })
+        .collect();
+    let en = hb.map(|h| h.en.clone()).unwrap_or_default();
+    let key = s.words.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join(" ");
+    let first = {
+        let mut logged = LOGGED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let first = logged.len() < CROPS && !logged.contains(&key);
+        if first {
+            logged.push(key);
+        }
+        first
+    };
+    // (the words' and shapes' place, a little round it)
+    let all = s.words.iter().map(|(_, r)| *r).chain(s.icons.iter().map(|c| c.rect));
+    let (x0, y0, x1, y1) = all.fold((u32::MAX, u32::MAX, 0, 0), |(a, b, c, d), r| (a.min(r.0), b.min(r.1), c.max(r.0 + r.2), d.max(r.1 + r.3)));
+    let pad = (8.0 * scale(&s.f)).round() as u32;
+    let crop = (x0.saturating_sub(pad), y0.saturating_sub(pad), (x1 + pad).min(s.f.w).saturating_sub(x0.saturating_sub(pad)), (y1 + pad).min(s.f.h).saturating_sub(y0.saturating_sub(pad)));
+    let png = (first && x1 > x0 && y1 > y0)
+        .then(|| crate::phone::part_png(&s.f.rgba, s.f.w, s.f.h, crop, (0, 0, crop.2, crop.3), crop.3))
+        .flatten()
+        .map(|p| {
+            use base64::Engine as _;
+            format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(p))
+        });
+    linelog::emit(
+        "help_icons",
+        json!({ "en": linelog::excerpt(&en), "seq": s.f.seq, "frame": [s.f.w, s.f.h], "words": words, "icons": icons, "crop": [crop.0, crop.1, crop.2, crop.3], "png": png }),
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1322,6 +1527,147 @@ mod tests {
         assert_eq!(grace(), ORIGINAL_GRACE);
         read(&f, ZONE, Some(&the_box("Press A to jump.", 1, 260, false)));
         assert!(STATE.with(|s| s.borrow().is_none()));
+        xbox_pages::test_active(None);
+    }
+
+    /// A reader that reads the words given (frame pixels), in the picture it is given of `zone` (scale 1 there).
+    struct Reads(Vec<(&'static str, Zone)>, Zone);
+    impl crate::ocr::TextEngine for Reads {
+        fn read(&self, _: &[u8], _: u32, _: u32) -> anyhow::Result<Vec<crate::ocr::RawWord>> {
+            let z = self.1;
+            Ok(self.0.iter().map(|(t, r)| crate::ocr::RawWord { line: 0, text: t.to_string(), x: (r.0 - z.0) as f64, y: (r.1 - z.1) as f64, w: r.2 as f64, h: r.3 as f64 }).collect())
+        }
+    }
+
+    /// The help box (as `boxed` draws its ground) with letters as the stream's soft letters make them: each letter a
+    /// stroke 3 px wide (a capital or tall letter 18 px, the others 11, on one foot line: no letter below it), 3 px
+    /// apart; an "h" a line high and 10 wide (its stem, its arch and its second stem run into one shape). The words
+    /// at `y` from `x`, 9 px apart; each word's box (the reader's: tight round its letters).
+    fn letters(c: &mut crate::fork::xbox_icons::tests::Canvas, x: u32, y: u32, words: &[&'static str]) -> (Vec<(&'static str, Zone)>, u32) {
+        let mut at = x;
+        let mut out = Vec::new();
+        for w in words {
+            let start = at;
+            for ch in w.chars() {
+                if ch == 'h' {
+                    c.rect(at as i64, y as i64, 3, 18, [INK; 3]);
+                    c.rect(at as i64 + 3, y as i64 + 7, 4, 3, [INK; 3]);
+                    c.rect(at as i64 + 7, y as i64 + 7, 3, 11, [INK; 3]);
+                    at += 13;
+                } else {
+                    let tall = ch.is_uppercase() || "tlkdbf'".contains(ch);
+                    c.rect(at as i64, y as i64 + if tall { 0 } else { 7 }, 3, if tall { 18 } else { 11 }, [INK; 3]);
+                    at += 6;
+                }
+            }
+            out.push((*w, (start, y, at - 3 - start, 18)));
+            at += 6;
+        }
+        (out, at)
+    }
+
+    #[test]
+    fn fork_a_words_own_letters_are_not_taken_for_an_icon_in_it_an_xbox_button_is() {
+        let _g = linelog::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // the box, its first line as the player's 12-12 one (no letter below the line: its height a capital's, an "h"'s
+        // stem all of it), its second with the game's Xbox buttons: one the reader ran its word across ("Crouchand"),
+        // one between words
+        let mut c = crate::fork::xbox_icons::tests::Canvas::new(1920, 1080, 60);
+        c.rect(32, 288, 445, 86, [20; 3]);
+        let (mut words, _) = letters(&mut c, 46, 297, &["You", "can't", "store", "this", "vehicle", "here"]);
+        let (crouch, end) = letters(&mut c, 46, 330, &["Crouch"]);
+        c.button(end as f64 + 12.5, 339.0, [205; 3]);
+        let (and, end) = letters(&mut c, end + 31, 330, &["and"]);
+        c.button(end as f64 + 15.5, 339.0, [205; 3]);
+        let (rest, _) = letters(&mut c, end + 37, 330, &["to", "jump"]);
+        let (a, b) = (crouch[0].1, and[0].1);
+        words.push(("Crouchand", (a.0, a.1, b.0 + b.2 - a.0, 18)));
+        words.extend(rest);
+        let f = Arc::new(c.f);
+        let ocr = crate::ocr::Ocr::with_engine(Box::new(Reads(words, ZONE)));
+        let c = Arc::new(std::sync::Mutex::new(Vec::new()));
+        linelog::set_collector(Some(c.clone()));
+        let read_it = || reading(&f, || crate::helpbox::read(&ocr, &f.rgba, f.w, f.h, ZONE)).map(|hb| (hb.en, hb.icons.len()));
+        // the original's: an icon in "this", "vehicle", "here" — the player's "th ⟦1⟧ is … h ⟦4⟧ ere" — and in "Crouch"
+        xbox_pages::test_active(Some(false));
+        let (en, n) = read_it().expect("read");
+        assert!(en.contains("th ⟦1⟧ is") && en.contains("h ⟦3⟧ ere") && n == 6, "{en}");
+        // here: those are letters; the buttons are icons, the word the reader ran across one split where it is
+        xbox_pages::test_active(Some(true));
+        let (en, n) = read_it().expect("read");
+        assert_eq!((en.as_str(), n), ("You can't store this vehicle here Crouch ⟦1⟧ and ⟦2⟧ to jump", 2));
+        linelog::set_collector(None);
+        // logged, each read: the reader's words and boxes, each shape taken for an icon, why and what was made of it;
+        // the box's picture the first time only
+        let v = c.lock().unwrap().clone();
+        let logged: Vec<&serde_json::Value> = v.iter().filter(|e| e["ev"] == "help_icons").collect();
+        assert_eq!(logged.len(), 2);
+        let last = logged[1];
+        assert_eq!((last["words"][3][0].as_str(), last["words"][3][1][0].as_u64()), (Some("this"), Some(142)));
+        let icons = last["icons"].as_array().unwrap();
+        assert_eq!(icons.len(), 6);
+        let this = icons.iter().find(|i| i["word"] == "this").expect("this");
+        assert_eq!((this["why"].as_array().unwrap().contains(&json!("tall")), this["button"].is_null(), this["kept"].as_bool()), (true, true, Some(false)));
+        // (in "Crouchand": its "h", letters; then the button)
+        let crouch: Vec<_> = icons.iter().filter(|i| i["word"] == "Crouchand").map(|i| (i["button"].as_str(), i["kept"].as_bool())).collect();
+        assert_eq!(crouch, [(None, Some(false)), (Some("XBOX_DISC"), Some(true))]);
+        assert!(logged[0]["png"].as_str().is_some_and(|p| p.starts_with("data:image/png;base64,")) && logged[1]["png"].is_null());
+        // a word wider than its letters by most of a shape in it keeps it as an icon (an icon the reader ran its word
+        // across, not an Xbox button's); a word as wide as its letters doesn't
+        let blank = Arc::new(FrameData { w: 1920, h: 1080, rgba: vec![20; 1920 * 1080 * 4], seq: 1 });
+        let mut r = Reading { f: blank, words: Vec::new(), icons: Vec::new() };
+        let wd = |t: &str, x: u32, w: u32| crate::ocr::Word { text: t.into(), rect: (x, 297, w, 18), line: 0 };
+        let line = [wd("You", 46, 15), wd("can't", 67, 27), wd("store", 100, 27), wd("Pressand", 133, 80), wd("this", 219, 28)];
+        let icons = [(170, 297, 26, 18), (225, 297, 10, 18)];
+        assert_eq!(in_words(&mut r, &icons, 297, &line), vec![(225, 297, 10, 18)]);
+        // the layer off: as the original
+        xbox_pages::test_active(Some(false));
+        let mut kept = icons.to_vec();
+        READING.with(|cell| *cell.borrow_mut() = Some(Reading { f: Arc::new(FrameData { w: 8, h: 8, rgba: vec![0; 256], seq: 1 }), words: Vec::new(), icons: Vec::new() }));
+        icons_in_words(&mut kept, 297, &line);
+        READING.with(|cell| *cell.borrow_mut() = None);
+        assert_eq!(kept, icons.to_vec());
+        xbox_pages::test_active(None);
+    }
+
+    #[test]
+    fn fork_a_shape_past_the_box_s_end_is_the_scene_not_an_icon() {
+        let _g = linelog::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // the scene about as dark as the box (the original finds no edge of it), a light in the scene just past the
+        // box's end on its first line's row; its second line shorter, an Xbox button ending it inside the box
+        let mut c = crate::fork::xbox_icons::tests::Canvas::new(1920, 1080, 24);
+        c.rect(32, 288, 133, 86, [20; 3]);
+        let (mut words, _) = letters(&mut c, 46, 297, &["Sprint", "to", "your", "car"]);
+        let (press, _) = letters(&mut c, 46, 330, &["Press"]);
+        c.button(91.5, 339.0, [205; 3]);
+        c.rect(168, 299, 16, 17, [205; 3]);
+        words.extend(press);
+        let f = Arc::new(c.f);
+        let ocr = crate::ocr::Ocr::with_engine(Box::new(Reads(words, ZONE)));
+        let c = Arc::new(std::sync::Mutex::new(Vec::new()));
+        linelog::set_collector(Some(c.clone()));
+        let read_it = || reading(&f, || crate::helpbox::read(&ocr, &f.rgba, f.w, f.h, ZONE)).map(|hb| (hb.en, hb.icons.len()));
+        // the original's: the light taken for an icon ending the first line
+        xbox_pages::test_active(Some(false));
+        let (en, n) = read_it().expect("read");
+        assert_eq!((en.as_str(), n), ("Sprint to your car ⟦1⟧ Press ⟦2⟧", 2));
+        // here: the scene's; the button inside the box an icon
+        xbox_pages::test_active(Some(true));
+        let (en, n) = read_it().expect("read");
+        assert_eq!((en.as_str(), n), ("Sprint to your car Press ⟦1⟧", 1));
+        linelog::set_collector(None);
+        let v = c.lock().unwrap().clone();
+        let last = v.iter().filter(|e| e["ev"] == "help_icons").last().expect("logged");
+        let out: Vec<_> = last["icons"].as_array().unwrap().iter().filter(|i| i["kept"] == false).map(|i| (i["rect"][0].as_u64(), i["outside"].as_u64())).collect();
+        // (the box's text to 152: the reader's box a pixel past "car"; 11 px on)
+        assert_eq!(out, [(Some(168), Some(163))]);
+        // two icons ending the longest line: the box's end on past each; a shape well past the last, the scene's
+        let blank = Arc::new(FrameData { w: 1920, h: 1080, rgba: vec![20; 1920 * 1080 * 4], seq: 1 });
+        let mut r = Reading { f: blank, words: Vec::new(), icons: Vec::new() };
+        let wd = |t: &str, x: u32, w: u32| crate::ocr::Word { text: t.into(), rect: (x, 297, w, 18), line: 0 };
+        let lines = [vec![wd("Hold", 46, 40), wd("down", 92, 208)]];
+        let icons = [(306, 297, 25, 18), (337, 297, 25, 18), (380, 297, 20, 18)];
+        assert_eq!(past_box(&mut r, &icons, &lines), vec![(380, 297, 20, 18)]);
         xbox_pages::test_active(None);
     }
 }

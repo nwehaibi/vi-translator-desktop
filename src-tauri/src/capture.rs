@@ -357,6 +357,7 @@ impl Shared {
         let frame = Arc::new(FrameData { w, h, rgba, seq });
         crate::fork_sampler::offer(&frame); // fork: the dialogue sampler (fork_sampler.rs; off: one atomic load, never waits)
         vi_translator_core::fork::help_fix::watch(&frame); // fork: the help box's translation on the TV decided on each frame (core/src/fork/help_fix.rs; never waits)
+        vi_translator_core::fork::page_follow::watch(&frame); // fork: a page closing while it's read, seen on each frame (core/src/fork/page_follow.rs; never waits)
         *self.frame.lock().unwrap() = Some(frame);
     }
     /// Store a preview frame (small RGBA; the preview thread turns it into JPEG).

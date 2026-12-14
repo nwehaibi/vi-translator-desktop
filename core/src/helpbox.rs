@@ -179,8 +179,12 @@ pub fn read(ocr: &Ocr, rgba: &[u8], fw: u32, fh: u32, zone: (u32, u32, u32, u32)
             let loose = loose && (greyed || area_w >= h);
             if sized && (fill >= 0.42 || colour * 10 >= area * 3 || tall >= 3 || loose || dimmed || greyed) {
                 icons.push((a, t, w, h));
+                crate::fork::help_fix::why((a, t, w, h), [fill >= 0.42, colour * 10 >= area * 3, tall >= 3, loose, dimmed, greyed], fill); // fork: why it was taken for one (evidence: fork/help_fix.rs)
             }
         }
+        // fork: on Xbox, a word's own letters taken for an icon in it ("th|is", "veh|icle"): none there but an Xbox
+        // button's, or one the word has room for (fork/help_fix.rs)
+        crate::fork::help_fix::icons_in_words(&mut icons, t, l);
         // the reader's words over an icon: a sign it made of it goes; a word it ran across it, read with no space
         // ("Crouchand"), is split where the icon is
         let mut out: Vec<Word> = Vec::new();
@@ -218,6 +222,7 @@ pub fn read(ocr: &Ocr, rgba: &[u8], fw: u32, fh: u32, zone: (u32, u32, u32, u32)
     if lines.is_empty() {
         return None;
     }
+    crate::fork::help_fix::icons_past_box(&mut icons, &lines); // fork: on Xbox, a shape past the box's end is the scene's (fork/help_fix.rs)
     // (in reading order: by line — an icon has its line's top — then across)
     icons.sort_by_key(|r| (r.1, r.0));
     // the icons as slots in their lines

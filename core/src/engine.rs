@@ -1065,6 +1065,14 @@ impl Reader {
     /// One pass: every enabled area of the input read; text that stays the same long enough goes
     /// to the translator; a game page found takes over. How long to wait before the next pass.
     pub fn step(&mut self, input: Input) -> Duration {
+        // fork: on an Xbox, the subtitles read first on each frame, in an early pass of their own before the pages, the
+        // phone and the help box (none while a page is up); the rest of the pass then without them (fork/subs_first.rs)
+        if crate::fork::subs_first::begin(matches!(input, Input::Frame(..)) && self.state.as_ref().is_some_and(|s| s.screen.is_none()))
+            && let Input::Frame(f, o) = input
+        {
+            let _ = self.step(Input::Frame(f, o));
+            crate::fork::subs_first::after();
+        }
         let ReadState {
             mut sizes,
             mut states,
@@ -1111,7 +1119,7 @@ impl Reader {
             }};
         }
         let c = ctx.cfg.lock().unwrap().clone();
-        let t0 = Instant::now();
+        let t0 = crate::fork::subs_first::t0(); // fork: the pass's start (the subtitles read first: its early part's; fork/subs_first.rs)
         crate::fork::linelog::pass_start(); // fork: measurement log (the pass's parts: where its time goes)
         // (the player's, or the game's own: see Config::timing)
         let (interval_ms, stable_ms, clear_after_ms) = c.timing();
@@ -1122,7 +1130,7 @@ impl Reader {
             let custom = c.timing_custom == Some(true);
             let (capture_fps, preview_fps, picture_4k) = (c.capture_fps, c.preview_fps, c.picture_4k);
             // (as the reader applies Clear after: 1.5.0's dropout floor; and the source's kind, never its title)
-            let (clear_subtitles_ms, clear_other_ms) = (clear_ms_for(true, clear_after_ms), clear_ms_for(false, clear_after_ms));
+            let (clear_subtitles_ms, clear_other_ms) = (crate::fork::quick_clear::clear_ms(true, clear_after_ms, clear_ms_for(true, clear_after_ms)), clear_ms_for(false, clear_after_ms));
             let source = crate::fork::linelog::source_kind(&c.window_title);
             let clear_floor_ms = DROPOUT_FLOOR_MS;
             crate::fork::linelog::note_settings(crate::fork::linelog::Settings { capture_fps, preview_fps, picture_4k, interval_ms, stable_ms, clear_after_ms, custom, clear_subtitles_ms, clear_other_ms, clear_floor_ms, source });
@@ -1192,7 +1200,9 @@ impl Reader {
         if let Some((fw, fh)) = size {
             // another resolution: the text sizes are measured again
             sizes.at_resolution(fw, fh);
-            if let (Some(frame), Some(ocr)) = (frame, ocr_now) {
+            if crate::fork::subs_first::early() {
+                // fork: the subtitles read first: the pages with the rest of the pass (fork/subs_first.rs)
+            } else if let (Some(frame), Some(ocr)) = (frame, ocr_now) {
                 crate::fork::linelog::stage("pages"); // fork: measurement log
                 crate::fork::xbox_pages::follow(&c.window_title); // fork: game pages on Xbox (the source an Xbox?)
                 // ---- game pages (the game's pages script finds and reads them; pagescript.rs) ----
@@ -1243,7 +1253,8 @@ impl Reader {
                             if let Some(p) = &pages {
                                 for id in &script_pages {
                                     if let Some(k) = p.present(id, &frame, &ocr) {
-                                        found = p.read(id, &frame, &ocr, &k);
+                                        // fork: on Xbox, timed for its next reads, and dropped when it closed while it was read (fork/page_follow.rs)
+                                        found = crate::fork::page_follow::timed(id, &frame, || p.read(id, &frame, &ocr, &k));
                                         if found.is_some() {
                                             break;
                                         }
@@ -1314,6 +1325,8 @@ impl Reader {
                             // animated picture, a live map, the game behind the menu): read again at most once
                             // a second, not every frame.
                             let settling = changed && !gone && !due && menu_read_at.elapsed() < Duration::from_secs(1);
+                            // fork: on Xbox, a page read slowly not read again for its picture moving or the 3 s alone that soon (fork/page_follow.rs)
+                            let settling = settling || crate::fork::page_follow::hold(&id, gone, changed, due);
                             // a state of this tab seen before, matching what's on screen now
                             let tab = format!("{id}/{}", screens::selected_tab_name(old).unwrap_or(""));
                             let known = (gone || changed)
@@ -1322,7 +1335,10 @@ impl Reader {
                                 .filter(|(_, sig, _)| *sig != old.content_sig)
                                 .filter(|_| !fork_card); // fork: a card that changed is read, not taken from a state seen before (fork/page_cards.rs)
                             crate::fork::evidence::page_check(&frame, old, &buttons_rect, gone, changed, due, settling, known.is_some()); // fork: measurement log (fork/evidence.rs)
-                            if !pause_present(&frame) {
+                            let present = pause_present(&frame); // fork: (asked once, for the line below too)
+                            // fork: on Xbox, a page taken off the TV while it was read (fork/page_follow.rs), still up: back on at once
+                            crate::fork::page_follow::checked(present, old, &ctx.live, &*ctx.sink);
+                            if !present {
                                 hide_screen(&*ctx.sink, &ctx.live, &latest, &mut screen);
                             } else if let Some((_, sig, menu)) = known {
                                 let mut l = old.clone();
@@ -1335,8 +1351,10 @@ impl Reader {
                                 // together, with no half-empty moment in between.
                                 screen_checked = Instant::now();
                                 menu_read_at = Instant::now();
-                                match reread(&frame) {
+                                // fork: on Xbox, the read watched for the page closing meanwhile (fork/page_follow.rs)
+                                match crate::fork::page_follow::read(&frame, old, &buttons_rect, &ctx.live, &ctx.sink, || reread(&frame)) {
                                     Some(l) => found = Some(l),
+                                    None if crate::fork::page_follow::closed() => {} // fork: (nothing of it kept)
                                     None => {
                                         // The page wasn't ready (a list's selection still sliding): keep its list rows
                                         // (the same words, a highlight moving past them: not dropped to English for a
@@ -1365,7 +1383,8 @@ impl Reader {
                                 menu_read_at = Instant::now();
                                 // same tabs as before: a quick re-read of just the menu; else a full read
                                 let tabs_same = old.labels.iter().all(|l| screens::region_same(&frame, &l.rect, &l.sig));
-                                let read = if tabs_same { reread(&frame) } else { full_read(&frame) };
+                                // fork: on Xbox, the read watched for the page closing meanwhile (fork/page_follow.rs)
+                                let read = crate::fork::page_follow::read(&frame, old, &buttons_rect, &ctx.live, &ctx.sink, || if tabs_same { reread(&frame) } else { full_read(&frame) });
                                 match read {
                                     Some(l) => found = Some(l),
                                     // mid-transition (tabs sliding): try again in half a second
@@ -1618,6 +1637,13 @@ impl Reader {
                         screen = Some(layout);
                     }
                 }
+                // fork: on Xbox, a page that closed while this pass read it: nothing more read on the pass's frame, from
+                // before; the next pass at once, on a new one (fork/page_follow.rs)
+                if crate::fork::page_follow::dropped() {
+                    crate::fork::timeline::pass_end(Some(frame.as_ref())); // fork: measurement log
+                    crate::fork::linelog::pass_sample(t0.elapsed().as_secs_f64() * 1000.0); // fork: measurement log
+                    done!(Duration::ZERO);
+                }
                 // The pages up alongside the others (the game's buttons bottom right): looked for on every frame,
                 // whatever else is up. (A page with buttons of its own — the map's column, a failed mission's —
                 // keeps them: none drawn twice.)
@@ -1671,7 +1697,9 @@ impl Reader {
             // from the memory, or the translator (like a page's menu text: asked once, in the background,
             // shown when it comes); the contacts' names written as the speakers' are.
             crate::fork::linelog::stage("phone"); // fork: measurement log
-            if let (Some(f), Some(ocr)) = (frame, ocr_now) {
+            if crate::fork::subs_first::early() {
+                // fork: the subtitles read first: the phone with the rest of the pass (fork/subs_first.rs)
+            } else if let (Some(f), Some(ocr)) = (frame, ocr_now) {
                 // (the phone's screen is read whole, once it's still, not piece by piece here: see `phone_whole`.
                 // VI_TRANSLATOR_PHONE_PIECES=1 reads it the old way, to compare the two on the same phone)
                 let whole = c.phone_text() && std::env::var_os("VI_TRANSLATOR_PHONE_PIECES").is_none();
@@ -1928,11 +1956,14 @@ impl Reader {
                             let same = memo.as_ref().is_some_and(|(s, mr, _)| {
                                 let near = mr.0.abs_diff(r.0) <= 12 && mr.1.abs_diff(r.1) <= 12 && mr.2.abs_diff(r.2) <= 12 && mr.3.abs_diff(r.3) <= 12;
                                 near && s.iter().zip(&sig).map(|(a, b)| a.abs_diff(*b) as u32).sum::<u32>() / (sig.len().max(1) as u32) < 6
-                            });
+                            })
+                                // fork: on Xbox, found in another box, the message it was read in unchanged inside it: its read kept (fork/phone_fix.rs)
+                                || crate::fork::phone_fix::bubble_unmoved(f, r, memo.as_ref().filter(|m| m.2.is_some()).map(|m| m.1));
                             if !same {
                                 // (with the reader the player chose for it — PaddleOCR by default, where there is one: read once a
                                 // bubble comes, not every frame)
                                 *memo = Some((sig, r, crate::chat::read_bubble(ocr.reader(c.reader_paddle("bubble")), &f.rgba, f.w, f.h, r)));
+                                crate::fork::phone_fix::bubble_read(f, r); // fork: where it was read, and its picture inside then (fork/phone_fix.rs)
                             }
                             memo.as_ref().and_then(|m| m.2.clone()).map(|b| crate::chat::Bubble { rect: r, ..b })
                         });
@@ -2054,7 +2085,9 @@ impl Reader {
             // icons cut out of the picture, and its translation drawn in a box like it right under it — as the message
             // bubble is, not as a read area (the "help" area is its switch). Read again only when it changes.
             let help_on = c.game() == "gta6" && c.areas.iter().any(|a| a.id == "help" && a.enabled) && kept.is_none();
-            if let (true, Some(f), Some(ocr)) = (help_on, frame, ocr_now) {
+            if crate::fork::subs_first::early() {
+                // fork: the subtitles read first: the help box with the rest of the pass (fork/subs_first.rs)
+            } else if let (true, Some(f), Some(ocr)) = (help_on, frame, ocr_now) {
                 let zone = crate::helpbox::find(&f.rgba, f.w, f.h);
                 let fork_look = crate::fork::help_fix::look(f, zone); // fork: the box known by its letters on Xbox (fork/help_fix.rs)
                 let zone = fork_look.zone(zone); // fork: (the box up kept over a frame `find` missed it in; none while a new one lights up)
@@ -2066,7 +2099,7 @@ impl Reader {
                     let same = fork_look.same(same, &mut memo, &sig); // fork: on Xbox the same box by its letters, not the scene under it (fork/help_fix.rs)
                     if !same {
                         let fork_t = Instant::now(); // fork: measurement log (the help box read: its time)
-                        *memo = Some((sig, crate::helpbox::read(ocr.reader(c.reader_paddle("area:help")), &f.rgba, f.w, f.h, crate::fork::help_fix::tight(f, z)))); // fork: on Xbox its own rows read (fork/help_fix.rs)
+                        *memo = Some((sig, crate::fork::help_fix::reading(f, || crate::helpbox::read(ocr.reader(c.reader_paddle("area:help")), &f.rgba, f.w, f.h, crate::fork::help_fix::tight(f, z))))); // fork: on Xbox its own rows read, an icon in a word only a button's (fork/help_fix.rs)
                         crate::fork::evidence::help_read(fork_t.elapsed(), c.reader_paddle("area:help") && ocr.reader(true).is_accurate(), memo.as_ref().and_then(|m| m.1.as_ref()).map(|h| h.en.as_str())); // fork: (fork/evidence.rs)
                         crate::fork::help_fix::read(f, z, memo.as_ref().and_then(|m| m.1.as_ref())); // fork: its letters remembered with its reading (fork/help_fix.rs)
                     }
@@ -2131,7 +2164,7 @@ impl Reader {
                 crate::fork::help_fix::off(); // fork: (the original's way while the help step doesn't run: fork/help_fix.rs)
             }
             crate::fork::linelog::stage("areas"); // fork: measurement log
-            for area_cfg in c.areas.iter().filter(|a| a.enabled && kept.as_ref().is_none_or(|k| k.contains(&a.id))) {
+            for area_cfg in c.areas.iter().filter(|a| a.enabled && kept.as_ref().is_none_or(|k| k.contains(&a.id)) && crate::fork::subs_first::reads(c.fx(&a.id).stacks(&a.id))) { // fork: the subtitles read first (fork/subs_first.rs)
                 // (GTA VI's help box: read and drawn above, as the bubble is)
                 if area_cfg.id == "help" && c.game() == "gta6" {
                     continue;
@@ -2141,7 +2174,7 @@ impl Reader {
                 // (when the English counts as gone: lines that stack up come and go quickly; an
                 // instruction stays up and is read over every kind of ground, sunlit gravel missing it
                 // for a moment now and then: gone after 350 ms at the least, not blinking)
-                let clear_ms = clear_ms_for(stacks, clear_after_ms);
+                let clear_ms = crate::fork::quick_clear::clear_ms(stacks, clear_after_ms, clear_ms_for(stacks, clear_after_ms)); // fork: a subtitle gone with its English on an Xbox (fork/quick_clear.rs)
                 // (read here, from the frame: grown; the host reads the area as it is)
                 let own_read = matches!((&frame, &ocr_now), (Some(_), Some(_)));
                 let grown;
@@ -2427,6 +2460,21 @@ impl Reader {
                     if fork_on {
                         crate::fork::linelog::filtered(&area.id, "not_words", &text);
                     }
+                    text.clear();
+                }
+                // fork: on an Xbox, a subtitle's misreading (its name, its marks and its first word lost: "staff Men be Hey no"),
+                // the reader not sure of it and the memory not knowing it: no text here, as a reading of no words (fork/garbled.rs)
+                if !text.is_empty()
+                    && crate::fork::garbled::misread(stacks, sure, &text, |t| {
+                        let m = ctx.memory.lock().unwrap();
+                        m.knows(t) || speaker::without_name(t).is_some_and(|rest| m.knows(rest)) || m.knows(&speaker::sentence_of(t))
+                    })
+                {
+                    if fork_on {
+                        crate::fork::linelog::filtered(&area.id, "garbled", &text);
+                    }
+                    // fork: (still text in the area, as the original counts any reading: the line up isn't gone for a misreading of it)
+                    st.last_seen = Some(now);
                     text.clear();
                 }
                 // fork: measurement log: this area's reading this pass (each line's timeline, the unread-text finder)
@@ -2770,7 +2818,9 @@ impl Reader {
             }
         }
         let spent = t0.elapsed();
-        perf_note(PerfKind::Read, spent.as_secs_f64() * 1000.0);
+        if !crate::fork::subs_first::early() { // fork: the subtitles read first: one pass with the rest of it (fork/subs_first.rs)
+            perf_note(PerfKind::Read, spent.as_secs_f64() * 1000.0);
+        }
         crate::fork::timeline::pass_end(frame.map(|f| f.as_ref())); // fork: measurement log
         crate::fork::linelog::pass_sample(spent.as_secs_f64() * 1000.0); // fork: measurement log
         done!(Duration::from_millis(interval_ms.max(MIN_INTERVAL_MS)).saturating_sub(spent));

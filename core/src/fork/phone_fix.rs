@@ -577,6 +577,61 @@ pub fn bubble_still_there(f: &crate::frame::FrameData) -> bool {
 /// The bubble put away: its picture not kept.
 pub fn bubble_gone() {
     *BUBBLE_AT.lock().unwrap() = None;
+    *READ_AT.lock().unwrap() = None;
+}
+
+/// Where the bubble's read was taken: its box as found then, the inside of that box and its picture there.
+type ReadAt = ((u32, u32, u32, u32), crate::screens::Rect, Vec<u8>);
+static READ_AT: Mutex<Option<ReadAt>> = Mutex::new(None);
+/// The box a read was last kept for (`bubble_unmoved`), logged once a box.
+static KEPT_FOR: Mutex<Option<(u32, u32, u32, u32)>> = Mutex::new(None);
+
+/// The bubble was just read (engine.rs, 2.0.3's own read of it): where, and its picture inside the box then. Nothing
+/// with the fixes off.
+pub fn bubble_read(f: &crate::frame::FrameData, r: (u32, u32, u32, u32)) {
+    if !xbox_pages::fixes() {
+        return;
+    }
+    contain::run(Part::Phone, || (), || {
+        let inside = bubble_inside(f, r);
+        let sig = crate::screens::region_sig(f, &inside);
+        *READ_AT.lock().unwrap() = Some((r, inside, sig));
+        *KEPT_FOR.lock().unwrap() = None;
+    })
+}
+
+/// A bubble found in a box other than the one it was read in, the same message all the same: 2.0.3 reads it again
+/// when its box as found moved more than 12 px or the picture in it changed (engine.rs), and the box its search
+/// finds on an Xbox's stream takes in some of the light round it — the player's long message from Lucia (12-12,
+/// 18:20:15–22, the same words each time) was found 390 wide and 192, 210, 198 and 222 high, its top from 828 to 858,
+/// and read again with PaddleOCR at each (1.4–1.6 s each, the reading's pass waiting). Still the message read when
+/// the inside of the box it was read in shows what it did then (`region_same`, as `bubble_still_there`) and the box
+/// found now is about the same place (their insides 80% the same): its read kept. A message that changed, another
+/// bubble, or one somewhere else: read again, as 2.0.3 does. `read_in`: the box the kept read was taken in, while it
+/// read something (a read that found nothing is tried again 2.0.3's way). False with the fixes off: 2.0.3's way.
+pub fn bubble_unmoved(f: &crate::frame::FrameData, found: (u32, u32, u32, u32), read_in: Option<(u32, u32, u32, u32)>) -> bool {
+    let Some(read_in) = read_in.filter(|_| xbox_pages::fixes()) else { return false };
+    contain::run(Part::Phone, || false, || {
+        let kept = READ_AT.lock().unwrap().as_ref().is_some_and(|(r, inside, sig)| {
+            *r == read_in && same_place(inside, &bubble_inside(f, found)) && crate::screens::region_same(f, inside, sig)
+        });
+        if kept && super::linelog::on() {
+            let mut logged = KEPT_FOR.lock().unwrap();
+            if *logged != Some(found) {
+                *logged = Some(found);
+                super::linelog::emit("bubble_kept", serde_json::json!({ "read_in": [read_in.0, read_in.1, read_in.2, read_in.3], "found": [found.0, found.1, found.2, found.3] }));
+            }
+        }
+        kept
+    })
+}
+
+/// Two insides of a box about the same place: what they share 80% or more of the smaller.
+fn same_place(a: &crate::screens::Rect, b: &crate::screens::Rect) -> bool {
+    let w = (a.x + a.w).min(b.x + b.w) - a.x.max(b.x);
+    let h = (a.y + a.h).min(b.y + b.h) - a.y.max(b.y);
+    let smaller = (a.w * a.h).min(b.w * b.h);
+    w > 0.0 && h > 0.0 && smaller > 0.0 && w * h >= 0.8 * smaller
 }
 
 #[cfg(test)]
@@ -1115,10 +1170,36 @@ mod tests {
         assert!(!bubble_still_there(&frame(30, false)), "another scene");
         bubble_gone();
         assert!(!bubble_still_there(&found), "put away: nothing kept");
-        // (with the fixes off, 2.0.3's way: put away 300 ms after its search last found it)
+
+        // Found again in another box (the light round it taken in, as the player's long message: 12 to 30 px more or
+        // less), the same message: its read kept; its words changed, another bubble, or put away: read again.
+        assert!(!bubble_unmoved(&found, (1686, 936, 210, 120), Some(bubble)), "nothing read yet");
+        bubble_read(&found, bubble);
+        for other in [(1686, 936, 210, 120), (1692, 954, 198, 102), (1680, 930, 216, 126), (1686, 918, 198, 138)] {
+            assert!(bubble_unmoved(&frame(150, true), other, Some(bubble)), "{other:?}: the same message, the road round it moved");
+        }
+        assert!(!bubble_unmoved(&found, (1686, 936, 210, 120), Some((1686, 936, 210, 120))), "a read taken in another box");
+        assert!(!bubble_unmoved(&found, (1686, 936, 210, 120), None), "the read found nothing: tried again");
+        assert!(!bubble_unmoved(&found, (1400, 948, 198, 108), Some(bubble)), "a bubble somewhere else");
+        let mut changed = frame(120, true);
+        for y in 960..1040 {
+            for x in 1700..1870 {
+                let i = ((y * changed.w + x) * 4) as usize;
+                let c = if (x / 7 + y / 9) % 2 == 0 { 70 } else { 196 };
+                changed.rgba[i..i + 3].copy_from_slice(&[c, c, c]);
+            }
+        }
+        assert!(!bubble_unmoved(&changed, (1686, 936, 210, 120), Some(bubble)), "its words changed: read again");
+        assert!(!bubble_unmoved(&frame(120, false), (1686, 936, 210, 120), Some(bubble)), "the notice gone");
+        bubble_gone();
+        assert!(!bubble_unmoved(&found, (1686, 936, 210, 120), Some(bubble)), "put away: read again");
+
+        // (with the fixes off, 2.0.3's way: put away 300 ms after its search last found it, read again in each box)
         xbox_pages::test_active(Some(false));
         bubble_found(&found, Some(bubble));
         assert!(!bubble_still_there(&found));
+        bubble_read(&found, bubble);
+        assert!(!bubble_unmoved(&found, (1686, 936, 210, 120), Some(bubble)));
         xbox_pages::test_active(None);
     }
 }
