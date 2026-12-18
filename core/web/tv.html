@@ -271,6 +271,8 @@
             window.forkPhoneFit = null; // fork: (measurement log: how a phone's bubbles were fitted, if one is drawn — web/common.js forkPhoneMakeWay)
             window.forkHudDrawn = null; // fork: (measurement log: what of this copy's overlays were drawn, if any — forkHudSaid)
             AS.setLang(state.lang);
+            // (Japanese kanji drawn with Japanese shapes, not Chinese ones)
+            document.documentElement.lang = state.lang || "ar";
             draw();
             forkDrawing = null; // fork: (drawn)
             const forkJs = Math.round(performance.now() - forkT0); // fork: (measurement log)

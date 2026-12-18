@@ -520,7 +520,9 @@ mod tests {
         let f = FrameData { w, h, rgba: img.into_raw(), seq: 1 };
         let alone = present(&probe(false), "t_probe", &f).unwrap();
         let with = present(&probe(true), "t_probe", &f).unwrap();
-        assert!(alone["back"].is_null(), "PlayStation's ◎ only: {alone}");
+        // (the script alone: since its pages-version 41, any controller's round button there by its shape — a box,
+        // no picture's score; with the layer, Xbox's Ⓑ by its picture, told from Ⓧ and Ⓐ)
+        assert!(alone["back"].is_object() && alone["back"]["score"].is_null(), "the script's round button: {alone}");
         assert!(with["back"]["score"].as_f64().unwrap_or(0.0) >= 0.9, "{with}");
         // PlayStation's own pictures and names on the original's way; none of them with the layer
         assert!(alone["icon"].as_str().unwrap_or("").starts_with("data:image/png"), "{alone}");

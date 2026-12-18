@@ -20,8 +20,11 @@
   if (typeof backIcon === "function" && typeof pxRect === "function") {
     const dev = backIcon;
     backIcon = function (f) {
+      // (the script's ◎ by its picture, a match with its score. Since its pages-version 41 the script also takes any
+      // controller's round button there by its shape, a box without a score: on an Xbox the Ⓧ of a "PUT DOWN Ⓧ" as
+      // much as the Ⓑ, so that one is left to the Ⓑ's own check below, which tells them apart)
       const ps = dev(f);
-      if (ps) return ps;
+      if (ps && typeof ps.score === "number") return ps;
       const s = f.h / 1080, zone = pxRect(f, { x: 0.952, y: 0.93, w: 0.04, h: 0.06 });
       const b = f.find(zone, "xbox_b", { scales: [s * 0.95, s, s * 1.05], step: 1, min: 0.75 });
       // (a Ⓑ only a little like it has to be more like Ⓑ than like Ⓧ or Ⓐ, the console's own icons below: the round Ⓧ

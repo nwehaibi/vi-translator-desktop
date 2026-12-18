@@ -33,9 +33,13 @@ impl Bubble {
     }
 }
 
+/// A pixel of the picture; one outside it (a box at the picture's edge, looked round past it) is black.
 fn px(rgba: &[u8], fw: u32, x: u32, y: u32) -> [u8; 3] {
-    let i = ((y * fw + x) * 4) as usize;
-    [rgba[i], rgba[i + 1], rgba[i + 2]]
+    let i = ((y as usize * fw as usize) + x as usize) * 4;
+    match (x < fw, rgba.get(i..i + 3)) {
+        (true, Some(p)) => [p[0], p[1], p[2]],
+        _ => [0, 0, 0],
+    }
 }
 
 /// light and nearly colourless: the bubble's own grey (about 140 to 230 over any scene); see-through, it
@@ -434,6 +438,11 @@ pub fn cut_like(ar: &str, shown: &str, whole: &str) -> String {
         return ar.to_string();
     }
     let want = ar.chars().count() * s / w;
+    if ar.chars().any(|c| matches!(c, '\u{3040}'..='\u{30FF}' | '\u{4E00}'..='\u{9FFF}')) {
+        // (Japanese: no spaces between words; cut at a letter)
+        let out: String = ar.chars().take(want.max(1)).collect();
+        return format!("{}…", out.trim_end_matches(['.', '、', '。', ',', '!', '?', '！', '？']));
+    }
     let mut out = String::new();
     for word in ar.split_whitespace() {
         if !out.is_empty() && out.chars().count() + 1 + word.chars().count() > want + 2 {
@@ -458,6 +467,9 @@ mod tests {
         assert!(cut.ends_with('…') && cut.chars().count() < ar.chars().count(), "{cut}");
         assert!(cut.starts_with("أنا مجددًا"), "{cut}");
         assert_eq!(cut_like("مرحبا", "Hi", "hi"), "مرحبا");
+        let ja = "また私よ。ここから出て海に行くのが待ちきれない。";
+        let cut = cut_like(ja, "Me again. Can't wait to ge...", "me again can't wait to get out of here and go to the sea");
+        assert!(cut.ends_with('…') && cut.chars().count() < ja.chars().count() && cut.starts_with("また私よ"), "{cut}");
     }
 
     #[test]

@@ -828,6 +828,29 @@ pub fn filtered(area: &str, reason: &str, text: &str) {
 
 /// The kind of a translation that wasn't shown, from its error (see translate.rs: an answer in English,
 /// a made-up sentence, anything else).
+/// "translated": a line's translation and where it came from (each part's, for stacked lines). From either thread:
+/// since 2.1.0 a line the memory has is translated on the reading thread (engine.rs `send_line`), the rest on the
+/// translator's.
+#[allow(clippy::too_many_arguments)]
+pub fn translated(memory: &std::sync::Mutex<crate::memory::Memory>, area: &str, seq: u64, en: &str, parts: &[(String, f64)], hit: bool, err: Option<String>, ms: f64) {
+    if !on() {
+        return;
+    }
+    let texts: Vec<&str> = if parts.len() > 1 { parts.iter().map(|(t, _)| t.as_str()).collect() } else { vec![en] };
+    let sources: Vec<Option<String>> = {
+        let m = memory.lock().unwrap();
+        let found = |l: &str| m.get(l, &[], &[]).map(|(_, src)| src);
+        texts.iter().map(|t| found(t).or_else(|| crate::speaker::without_name(t).and_then(found)).or_else(|| found(&crate::speaker::sentence_of(t)))).collect()
+    };
+    emit(
+        "translated",
+        json!({
+            "area": area, "seq": seq, "ok": err.is_none(), "hit": hit, "ms": (ms * 10.0).round() / 10.0, "sources": sources,
+            "error_kind": err.as_deref().map(error_kind), "error": err.as_deref().map(excerpt),
+        }),
+    );
+}
+
 pub fn error_kind(message: &str) -> &'static str {
     if message.contains("came back in English") {
         "english_leak"

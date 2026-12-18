@@ -267,6 +267,10 @@ thread_local! {
 pub const OWN_READER_PARTS: [&str; 2] = ["pause_map", "pause_map_box"];
 
 /// The game pages' readers as chosen, by their switch's id.
+/// The iPhone app reads everything with the system's reader unless the player picks PaddleOCR (PaddleOCR there ran
+/// the phones out of memory): its read areas, game pages and their parts alike.
+pub const SYSTEM_BY_DEFAULT: bool = cfg!(target_os = "ios");
+
 pub fn set_page_readers(readers: std::collections::BTreeMap<String, String>) {
     *PAGE_READERS.write().unwrap() = Some(readers);
 }
@@ -367,13 +371,22 @@ impl Ocr {
     /// The reader for a part a page script asks the accurate reader for (the map's place box): the accurate one
     /// unless its page is set to the system's reader.
     pub fn for_asked_part(&self) -> &Ocr {
-        if PART_READER.with(|p| p.get()) == 1 { self } else { self.pages() }
+        match PART_READER.with(|p| p.get()) {
+            1 => self,
+            0 if SYSTEM_BY_DEFAULT => self,
+            _ => self.pages(),
+        }
     }
 
     /// The reader for a part of a page with a switch of its own (the map's objective card, its place box, the
     /// card of a place looked for): PaddleOCR unless that switch is set to the system's reader.
     pub fn for_own_part(&self, part: &str) -> &Ocr {
-        let system = PAGE_READERS.read().unwrap().as_ref().is_some_and(|m| m.get(part).is_some_and(|v| v == "system"));
+        let chosen = PAGE_READERS.read().unwrap().as_ref().and_then(|m| m.get(part).cloned());
+        let system = match chosen.as_deref() {
+            Some("system") => true,
+            Some("paddle") => false,
+            _ => SYSTEM_BY_DEFAULT,
+        };
         if system { self } else { self.pages() }
     }
 
@@ -1720,7 +1733,35 @@ pub fn colored_phrases(crop: &Crop, words: &[Word]) -> Vec<(String, String)> {
             phrases.insert(0, (name, color));
         }
     }
+    // (and drawn vivid: a picture from HDR made SDR — a PS5 in HDR, its Remote Play stream — has the names' colours
+    // pale, near the subtitles' white, and the speakers were hard to tell apart on the TV)
+    if let Some((_, name, _)) = name_words(words) {
+        for p in phrases.iter_mut().filter(|(p, _)| p.starts_with(name.as_str())) {
+            p.1 = vivid(&p.1);
+        }
+    }
     phrases
+}
+
+/// A colour ("#rrggbb") at full brightness and at least NAME_SATURATION saturated, its hue kept (more
+/// saturated colours as they are). Grey and anything not a colour: as it is.
+pub fn vivid(hex: &str) -> String {
+    const NAME_SATURATION: f64 = 0.45;
+    let h = hex.trim_start_matches('#');
+    let ch = |i: usize| h.get(i..i + 2).and_then(|s| u8::from_str_radix(s, 16).ok()).map(f64::from);
+    let (Some(r), Some(g), Some(b)) = (ch(0), ch(2), ch(4)) else { return hex.to_string() };
+    if h.len() != 6 {
+        return hex.to_string();
+    }
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    if max <= 0.0 || max - min < 8.0 {
+        return hex.to_string();
+    }
+    let s = ((max - min) / max).max(NAME_SATURATION);
+    // each channel's place between the smallest and the largest, kept: the same hue
+    let (lo, hi) = (255.0 * (1.0 - s), 255.0);
+    let at = |c: f64| (lo + (c - min) / (max - min) * (hi - lo)).round().clamp(0.0, 255.0) as u8;
+    format!("#{:02x}{:02x}{:02x}", at(r), at(g), at(b))
 }
 
 /// A speaker name in front of a subtitle ("Kyle: Hey, yeah!") and its colour, when it is drawn in a
@@ -2001,9 +2042,13 @@ pub fn text_with_icons(c: &Crop, words: &[Word]) -> (String, Vec<String>, Option
 
     // Bright shapes in the gaps between words on each line. "Bright" is relative to the line's own
     // background: GTA's help box is see-through grey, often over lamps or sky.
+    // (a word box can reach past the picture's edge: off the picture reads as black)
     let lum = |x: u32, y: u32| {
-        let i = ((y * c.w + x) * 4) as usize;
-        c.rgba[i].max(c.rgba[i + 1]).max(c.rgba[i + 2])
+        let i = (y as usize * c.w as usize + x as usize) * 4;
+        match (x < c.w, c.rgba.get(i..i + 3)) {
+            (true, Some(p)) => p[0].max(p[1]).max(p[2]),
+            _ => 0,
+        }
     };
     let mut thr_used: u8 = 150;
     let text_boxes: Vec<(u32, u32, u32, u32)> = words.iter().filter(|w| !misread(w)).map(|w| w.rect).collect();
@@ -2434,6 +2479,24 @@ fn drop_junk(words: Vec<Word>) -> Vec<Word> {
             !(junky && letters <= 2)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod vivid_tests {
+    use super::vivid;
+
+    #[test]
+    fn pale_name_colours_are_drawn_vivid() {
+        // Peggy's pale green from an HDR picture, a washed-out pink: their hue, saturated, at full brightness
+        assert_eq!(vivid("#d3e8c9"), "#b1ff8c");
+        assert_eq!(vivid("#f0d0dc"), "#ff8cb7");
+        // vivid already (GTA VI's highlight pink): as it is
+        assert_eq!(vivid("#ff7da7"), "#ff7da7");
+        // white, grey, and not a colour: as they are
+        for c in ["#f2f2f2", "#b9b9b9", "dim", "#fff", ""] {
+            assert_eq!(vivid(c), c);
+        }
+    }
 }
 
 #[cfg(test)]

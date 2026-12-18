@@ -571,7 +571,7 @@ mod tests {
         use std::io::Write;
         let mut f = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("memory-ar.dat")).unwrap();
         for (en, ar, source) in lines {
-            let e = Entry { en: key_of(en), ar: ar.to_string(), source: source.to_string() };
+            let e = Entry { en: key_of(en), ar: ar.to_string(), source: source.to_string(), ..Default::default() };
             writeln!(f, "{}", vi_translator_core::secure::seal("memory/ar", &serde_json::to_string(&e).unwrap())).unwrap();
         }
     }

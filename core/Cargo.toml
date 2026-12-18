@@ -71,3 +71,9 @@ required-features = ["paddle"]
 [[example]]
 name = "show_help"
 required-features = ["paddle"]
+
+# ONNX Runtime's Rust crate with one change: on Apple's systems its sessions prefer the CPU, not CoreML (its default
+# "efficiency" put PaddleOCR on CoreML there even when the CPU was asked for, and the iPhone app ran out of memory:
+# vendor/ort/src/session/builder/mod.rs, "VI Translator")
+[patch.crates-io]
+ort = { path = "vendor/ort" }

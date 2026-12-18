@@ -1373,6 +1373,10 @@ impl Config {
     /// objective card and place box and a place looked for (the system's readers misread them), on a phone while
     /// its PaddleOCR is on.
     pub fn default_reader_paddle(&self, key: &str) -> bool {
+        // (the iPhone app: the system's reader for everything, unless the player picks PaddleOCR)
+        if crate::ocr::SYSTEM_BY_DEFAULT {
+            return false;
+        }
         let ok = !self.phone || self.paddle_pages;
         match key {
             // (the subtitles: the system's reader on the PC, where PaddleOCR on every frame was slow; PaddleOCR on a
