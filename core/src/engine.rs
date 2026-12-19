@@ -2860,7 +2860,10 @@ impl Reader {
                     }
                     // (the same line, its pale coloured name faded out first or not read this time: the line
                     // on screen goes on, not a new one translated and shown again without its name)
-                    if speaker::without_name(&st.candidate).is_some_and(|rest| ocr::similar(rest, &text)) {
+                    if speaker::without_name(&st.candidate).is_some_and(|rest| ocr::similar(rest, &text))
+                        // fork: (on an Xbox, a stacked block's top line gone is a new block, not its name faded out: fork/stack_top.rs)
+                        && crate::fork::stack_top::may_keep(crate::fork::stack_top::Rule::NameFaded, &lines_now, &st.candidate_lines)
+                    {
                         text = st.candidate.clone();
                         lines_now = st.candidate_lines.clone();
                     }
@@ -2870,6 +2873,8 @@ impl Reader {
                     if !same_text(&text, &lines_now, &st.candidate, &st.candidate_lines)
                         && seen_before.is_some_and(|t| now.saturating_duration_since(t) <= Duration::from_millis(500))
                         && words_dropped(&text, &st.candidate)
+                        // fork: (on an Xbox, a stacked block's top line gone is a new block, not a word missed: fork/stack_top.rs)
+                        && crate::fork::stack_top::may_keep(crate::fork::stack_top::Rule::WordsDropped, &lines_now, &st.candidate_lines)
                     {
                         text = st.candidate.clone();
                         lines_now = st.candidate_lines.clone();

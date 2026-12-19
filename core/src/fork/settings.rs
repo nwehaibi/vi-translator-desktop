@@ -56,6 +56,10 @@ pub struct ForkSettings {
     /// On an Xbox: a subtitle's misreading left out (its name, marks and first word lost, the reader not sure of it, the
     /// memory not knowing it: fork/garbled.rs). On by default; off: sent as the original sends any reading.
     pub subtitles_misread_filter: bool,
+    /// On an Xbox: a stacked subtitle block a line of which left (the top one, as a rule) is a new block, its translation
+    /// up at once, not the block still up by the original's rules (its top speaker's name faded out, a word of it not
+    /// read: fork/stack_top.rs). On by default; off: the original's rules.
+    pub subtitles_top_gone: bool,
     /// The dialogue sampler (src-tauri's fork_sampler.rs): a gray picture of the dialogue region of the frames captured,
     /// whenever it changed (at most every 150 ms), in `dialogue-samples` in the data folder, to measure what was on screen
     /// against what the app translated. Off: nothing taken.
@@ -79,6 +83,7 @@ impl Default for ForkSettings {
             subtitles_quick_clear: true,
             subtitles_first: false,
             subtitles_misread_filter: true,
+            subtitles_top_gone: true,
             dialogue_sampler: false,
             dialogue_sampler_mb: 3072,
         }
@@ -141,8 +146,9 @@ mod tests {
         assert_eq!(s, ForkSettings::default());
         assert!(!s.line_log && !s.install_upstream_updates && !s.xbox_picture_1080 && !s.xbox_pages && !s.dialogue_sampler);
         assert_eq!(s.dialogue_sampler_mb, 3072);
-        // (the dialogue's: its Arabic gone with its English and its misreadings left out, on; read first, off)
-        assert!(s.subtitles_quick_clear && s.subtitles_misread_filter && !s.subtitles_first);
+        // (the dialogue's: its Arabic gone with its English, its misreadings left out and a block's top line gone a new
+        // block, on; read first, off)
+        assert!(s.subtitles_quick_clear && s.subtitles_misread_filter && s.subtitles_top_gone && !s.subtitles_first);
         assert!(!file(&dir).exists(), "loading writes nothing");
         // a switch turned on is saved and read back
         let saved = save(ForkSettings { line_log: true, line_log_mb: 500, ..s }).unwrap();

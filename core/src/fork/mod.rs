@@ -49,9 +49,12 @@
 //! - `quick_clear`: a subtitle's Arabic gone with its English on an Xbox (Clear after itself, not the original's 250 ms
 //!   floor), on by default, with its switch;
 //! - `subs_first`: the subtitles read first on each frame on an Xbox, before the pages, the phone and the help box (none
-//!   while a page is up), on by default, with its switch;
+//!   while a page is up), off by default, with its switch;
 //! - `garbled`: a subtitle's misreading on an Xbox ("staff Men be Hey no": its name, marks and first word lost, the
 //!   reader not sure of it, the memory not knowing it) left out as a reading of no words, on by default, with its switch;
+//! - `stack_top`: a stacked subtitle block a line of which left a new block on an Xbox, not the block still up by the
+//!   original's rules (its top speaker's name faded out: 12-18's 274; a word not read: its 169), on by default, with its
+//!   switch;
 //! - `evidence`: evidence for the field tests (the state each TV is sent, a page's checks, the phone's pieces
 //!   as read, in the measurement log; a moment marked, its frames and states saved by the app).
 
@@ -71,6 +74,7 @@ pub mod presence;
 pub mod quick_clear;
 pub mod read_safe;
 pub mod settings;
+pub mod stack_top;
 pub mod subs_first;
 pub mod timeline;
 pub mod tv_levels;
