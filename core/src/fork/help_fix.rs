@@ -73,6 +73,16 @@ const GROUND_SLACK: u8 = 12;
 const BOX_IN: u8 = 16;
 /// Its text's end: a gap wider than a word's space (6 px at 1080p) — the box's padding past its text is 14 px.
 const GAP: f64 = 12.0;
+/// A box `find` misses for its letters' light alone (`find_dim`): a letter as light as `LIT_LEAST`, and this much over
+/// the box's ground, at most `find`'s own 190. On the player's 12-18 stream the box's letters were 170 to 189 at 1080p
+/// and dimmer at 720p: `find` counted 0 to 3 of its 12 and the box went untranslated; 76 to 195 of them here.
+const DIM_OVER: u8 = 100;
+/// ... and its left padding its own ground, as the box's ground is and nothing else there is: as dark as this (98%
+/// opaque: the 12-12 stream's 16 at most, the 12-18 stream's 27 to 29, at 1080p and 720p), even (`GROUND_SLACK`: the
+/// scene's never more than a few levels through it) and grey (its colour within this: 2 to 8 on the player's frames;
+/// the Xbox guide's panel there, as even and 42 dark, is slate blue, 14 to 15).
+const PAD_MOST: u8 = 35;
+const PAD_GREY: u8 = 10;
 const PADDING_IN: f64 = 11.0;
 /// Cells turned from a letter to the dark ground or back, for another box (a letter is 10 to 15 cells).
 const FLIPS: usize = 8;
@@ -600,9 +610,67 @@ pub fn look(f: &FrameData, found: Option<Zone>) -> Look {
 /// — about a second on a slower computer, the help box's translation waiting behind it. Nothing while the fixes are
 /// off; nothing kept.
 pub fn box_up(f: &FrameData) -> bool {
-    on() && contain::run(Part::Help, || false, || {
-        crate::helpbox::find(&f.rgba, f.w, f.h).is_some_and(|z| left_ground(f, first_row(f, z)) <= BOX_IN)
-    })
+    on() && contain::run(Part::Help, || false, || find_any(f).is_some_and(|z| left_ground(f, first_row(f, z)) <= BOX_IN))
+}
+
+/// The help box where `find` (helpbox.rs) misses it for its letters' light alone — dimmer than its 190 (the stream's
+/// white dimmed: a weak picture, 720p): `find`'s own look otherwise (its grid over the box's first row, its ground
+/// dark, 12 letters at least), a letter as light as 150 and `DIM_OVER` over the ground, and the box's left padding its
+/// own ground — dark, even and grey (`PAD_MOST`, `GROUND_SLACK`, `PAD_GREY`). `find`'s zone, or None; None while the
+/// fixes are off (the original's way). For the help step (engine.rs), after `find`.
+pub fn find_dim(f: &FrameData) -> Option<Zone> {
+    if !on() {
+        return None;
+    }
+    contain::run(Part::Help, || None, || dim_box(f))
+}
+
+/// `find`, or a box it misses for its letters' light alone (`find_dim`): each look for the box here.
+fn find_any(f: &FrameData) -> Option<Zone> {
+    crate::helpbox::find(&f.rgba, f.w, f.h).or_else(|| dim_box(f))
+}
+
+fn dim_box(f: &FrameData) -> Option<Zone> {
+    // (`find`'s grid, as it looks: its left, its top, its widest, the first line's height)
+    let s = scale(f);
+    let (x0, y0) = ((32.0 * s) as u32, (288.0 * s) as u32);
+    let (w, h) = ((WIDEST * s) as u32, (f.h as f64 * 0.045) as u32);
+    if x0 + w >= f.w || y0 + h >= f.h {
+        return None;
+    }
+    let mut ground: Vec<u8> = Vec::new();
+    for y in (y0 + 2..y0 + h).step_by(2) {
+        for x in (x0 + 2..x0 + (w * 6 / 10)).step_by(3) {
+            ground.push(lum(f, x, y));
+        }
+    }
+    ground.sort_unstable();
+    let mid = *ground.get(ground.len() / 2)?;
+    if mid > 90 {
+        return None;
+    }
+    let light = mid.saturating_add(DIM_OVER).clamp(LIT_LEAST, LIT_MOST);
+    if ground.iter().filter(|&&l| l >= light).count() < 12 {
+        return None;
+    }
+    // (its left padding, in its first line's row, as `left_ground` looks: its lightness and its colour)
+    let (mut v, mut tint): (Vec<u8>, Vec<u8>) = (Vec::new(), Vec::new());
+    for y in (y0 + 2..(y0 + (PITCH * s) as u32).saturating_sub(2)).step_by(2) {
+        for x in (x0 + (3.0 * s) as u32..(x0 + (11.0 * s) as u32).min(f.w)).step_by(2) {
+            let i = ((y * f.w + x) * 4) as usize;
+            let (r, g, b) = (f.rgba[i], f.rgba[i + 1], f.rgba[i + 2]);
+            v.push(lum(f, x, y));
+            tint.push(r.max(g).max(b) - r.min(g).min(b));
+        }
+    }
+    if v.is_empty() {
+        return None;
+    }
+    v.sort_unstable();
+    tint.sort_unstable();
+    let at = |s: &[u8], p: usize| s[(s.len() * p / 100).min(s.len() - 1)];
+    let (dark, light, grey) = (at(&v, 5), at(&v, 95), at(&tint, 95));
+    (light <= PAD_MOST && light - dark <= GROUND_SLACK && grey <= PAD_GREY).then_some((x0, y0, w, (f.h as f64 * 0.3) as u32))
 }
 
 /// Waiting at most this long for the capture's next frame (`fresh`).
@@ -628,7 +696,7 @@ fn settle(f: &Arc<FrameData>) -> Arc<FrameData> {
     let size = (f.w, f.h);
     let (latest, before) = watching(true, |w| (w.latest.clone(), w.before.clone())).unwrap_or((None, None));
     let mut cur = latest.filter(|l| l.seq > f.seq && (l.w, l.h) == size).unwrap_or_else(|| f.clone());
-    let Some(z) = crate::helpbox::find(&cur.rgba, cur.w, cur.h) else {
+    let Some(z) = find_any(&cur) else {
         return cur;
     };
     let row = first_row(&cur, z);
@@ -651,7 +719,7 @@ fn settle(f: &Arc<FrameData>) -> Arc<FrameData> {
         now = lit(&letters(&next, row));
         cur = next;
         frames += 1;
-        if alike_lit(was, now) || crate::helpbox::find(&cur.rgba, cur.w, cur.h).is_none() {
+        if alike_lit(was, now) || find_any(&cur).is_none() {
             break;
         }
     }
@@ -825,7 +893,7 @@ fn decide(w: &mut Watch, f: &FrameData) {
     }
     // (`find` only on a picture it can look in: the original's fails on a small one)
     if next.is_none() && !w.known.is_empty() && f.h >= 360 {
-        if let Some(z) = crate::helpbox::find(&f.rgba, f.w, f.h) {
+        if let Some(z) = find_any(f) {
             next = w
                 .known
                 .iter()
@@ -1333,6 +1401,70 @@ mod tests {
         xbox_pages::test_active(Some(false));
         assert!(!box_up(&up));
         assert_eq!(words(&up), json!({ "ok": false, "read": true }));
+        xbox_pages::test_active(None);
+    }
+
+    /// A box whose letters the stream dimmed (the player's 12-18 stream: 170 to 189 at 1080p, dimmer at 720p) over a
+    /// dark, a mid and a light scene: `find` misses it, `find_dim` sees it where `find` sees a box, and it's read and
+    /// known by its letters as any box. Not in its place: the scene alone; dim words on the Xbox guide's slate-blue
+    /// panel (its colour), on an even grey panel lighter than the box's ground (its lightness), or straight on a dark
+    /// scene (uneven at the box's left); a box `find` sees (`find`'s); and nothing with the fixes off.
+    #[test]
+    fn fork_a_help_box_with_dim_letters_is_found_and_its_look_alikes_are_not() {
+        xbox_pages::test_active(Some(true));
+        let words_on = |mut f: FrameData, ink: [u8; 3]| {
+            let w = f.w;
+            for r in 0..2u32 {
+                for &at in &WORDS {
+                    for y in 288 + 9 + r * 33..288 + 27 + r * 33 {
+                        for x in 32 + 14 + at..32 + 14 + at + 3 {
+                            let i = ((y * w + x) * 4) as usize;
+                            f.rgba[i..i + 3].copy_from_slice(&ink);
+                        }
+                    }
+                }
+            }
+            f
+        };
+        let panel = |c: [u8; 3]| {
+            let mut f = scene(120, 1, 0);
+            let w = f.w;
+            for y in 280..420u32 {
+                for x in 20..520u32 {
+                    let i = ((y * w + x) * 4) as usize;
+                    f.rgba[i..i + 3].copy_from_slice(&c);
+                }
+            }
+            words_on(f, [175, 175, 175])
+        };
+        for ground in [20u8, 120, 190] {
+            let dim = boxed(scene(ground, 1, 0), &WORDS, 2, 175, 445, 1.0, None);
+            assert!(crate::helpbox::find(&dim.rgba, dim.w, dim.h).is_none(), "{ground}: `find` sees it");
+            assert_eq!(find_dim(&dim), Some(ZONE), "{ground}");
+            assert!(box_up(&dim), "{ground}");
+            assert!(find_dim(&scene(ground, 1, 0)).is_none(), "{ground}: the scene alone");
+            let bright = boxed(scene(ground, 1, 0), &WORDS, 2, INK, 445, 1.0, None);
+            assert_eq!(crate::helpbox::find(&bright.rgba, bright.w, bright.h), Some(ZONE), "{ground}");
+        }
+        // (read once, then known by its letters over a frame neither sees it in; off with it)
+        reset();
+        let dim = boxed(scene(150, 1, 0), &WORDS, 2, 175, 445, 1.0, None);
+        assert!(matches!(look(&dim, find_dim(&dim)), Look::Read(_)));
+        read(&dim, ZONE, Some(&the_box("Save found accessories at your wardrobe.", 2, 445, false)));
+        let moved = boxed(scene(60, 3, 17), &WORDS, 2, 172, 445, 1.0, None);
+        assert_eq!(known_en(&look(&moved, find_dim(&moved))).as_deref(), Some("Save found accessories at your wardrobe."));
+        assert_eq!(known_en(&look(&moved, None)).as_deref(), Some("Save found accessories at your wardrobe."));
+        assert!(matches!(look(&scene(150, 1, 5), None), Look::Nothing));
+        // (the look-alikes: the Xbox guide's panel as it was on the player's stream, and as dark as the box; an even
+        // grey; a dark scene's own shades)
+        assert!(find_dim(&panel([41, 41, 55])).is_none(), "the Xbox guide's panel");
+        assert!(find_dim(&panel([20, 20, 34])).is_none(), "a slate-blue panel as dark as the box");
+        assert!(find_dim(&panel([45, 45, 45])).is_none(), "an even grey panel");
+        assert!(find_dim(&panel([24, 24, 24])).is_some(), "(the same, as dark as the box's ground)");
+        assert!(find_dim(&words_on(scene(20, 4, 0), [175, 175, 175])).is_none(), "a dark scene's shades");
+        // the fixes off: the original's way
+        xbox_pages::test_active(Some(false));
+        assert!(find_dim(&dim).is_none());
         xbox_pages::test_active(None);
     }
 

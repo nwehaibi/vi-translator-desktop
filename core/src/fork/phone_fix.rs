@@ -11,10 +11,11 @@
 //!   of the case's 23 frames: a phone for 2.0.3, its whole-screen PaddleOCR read on the reading's thread, the message
 //!   bubble's search off and the subtitles' stack held short while it was "up". With "BACK" alone, the light must be
 //!   shaped like a phone's screen: at most `TALLEST` times as tall as wide.
-//! - **A screen 2.0.3's surest search finds is a phone, its buttons read or not.** 2.0.3 wants the phone's buttons read
-//!   for every light it finds, by the system's reader; where it didn't make them out, no phone — 1.6.5 took such a
-//!   screen for one without them. Shaped like a phone's screen, with its detail, and found by `find_screen` itself: a
-//!   phone (`sure_screen`).
+//! - **A screen 2.0.3's surest search finds is a phone with a word read on its buttons, a phone's or not.** 2.0.3 wants
+//!   the phone's buttons read as a phone's for every light it finds, by the system's reader; where it didn't make them
+//!   out, no phone — 1.6.5 took such a screen for one without them. Shaped like a phone's screen, with its detail,
+//!   found by `find_screen` itself, and a word read where its buttons are: a phone (`sure_screen`). Nothing read there:
+//!   no phone (the sky through a garage, a wall, a vehicle's card over the minimap: 12-18).
 //! - **A message's notice as narrow as its words.** The game's notice of a message sent at the picture's bottom right
 //!   (the sender's picture and name, "✓✓", the message — "Jason ✓✓ / Package dropped" — and under it a box with the
 //!   one it went to, "→ Brian") is as wide as its words: 0.113 to 0.119 of the picture for a short one, where 2.0.3's
@@ -67,8 +68,8 @@ pub fn screen_shaped(screen: (u32, u32, u32, u32)) -> bool {
 /// 2.0.3's decision that the light found is a phone (`original`: its buttons a phone's, or "BACK" among them), as it is
 /// unless the fixes are on and
 /// - "BACK" alone made it one of a light not shaped like a phone's screen: no phone (logged, `phone_refused`);
-/// - its buttons weren't read as a phone's, where 2.0.3's surest search finds a phone's screen (`sure_screen`): a phone
-///   (logged, `phone_sure`).
+/// - its buttons weren't read as a phone's, where 2.0.3's surest search finds a phone's screen and a word was read on
+///   them (`sure_screen`): a phone (logged, `phone_sure`; with nothing read there, `phone_refused`).
 ///
 /// - its detail under 2.0.3's least (`detail`, a soft stream's frame let through by `detail_ok`): `soft_phone` decides.
 ///
@@ -115,7 +116,20 @@ pub fn is_phone(original: bool, buttons: &[((u32, u32, u32, u32), String)], scre
 /// 6 phones more, and no light that isn't one — the lights found where there was no phone are 2.0.3's later, looser
 /// searches (cases 06, 08, 14), not shaped like a screen (case 20, 2.36 to 2.46 times as tall as wide), or with too
 /// little detail on them (a lit wall, a menu: 0.002, 0.007), which 2.0.3 turns down before this.
+///
+/// And a word read where its buttons are (`a_word_read`): with nothing read there, no phone. In the user's session of
+/// 18 December this took 11 lights for a phone, none of them one — the sky through a garage, a wall, a vehicle's card
+/// over the minimap ("JASON'S '55 STANIER") — with nothing read on their buttons, and three of them started a whole
+/// screen's read with PaddleOCR (1.15–1.25 s, the reading held up behind it: a line of dialogue hidden 1.75 s late).
+/// Every phone it took on 12 December had a word read there ("REMINDERS", "SELECT", "EXIT", 17 of 17); the four
+/// frames there with nothing read were a phone coming up, taken by its words one read of its buttons later (0.41 to
+/// 0.78 s; a phone with nothing read on it is nothing on the TV), and two more were a light moving across the scene.
 fn sure_screen(buttons: &[((u32, u32, u32, u32), String)], screen: (u32, u32, u32, u32), f: &crate::frame::FrameData) -> bool {
+    let read = a_word_read(buttons);
+    // (nothing read: no phone, its search not run — but for the measurement log, to tell where it would have been one)
+    if !read && !super::linelog::on() {
+        return false;
+    }
     if !screen_shaped(screen) {
         return false;
     }
@@ -124,15 +138,23 @@ fn sure_screen(buttons: &[((u32, u32, u32, u32), String)], screen: (u32, u32, u3
         return false;
     }
     super::linelog::emit(
-        "phone_sure",
+        if read { "phone_sure" } else { "phone_refused" },
         serde_json::json!({
-            "why": "sure_screen_buttons_unread",
+            "why": if read { "sure_screen_buttons_unread" } else { "sure_screen_nothing_read" },
             "screen": [screen.0, screen.1, screen.2, screen.3],
             "tall": ((screen.3 as f64 / screen.2.max(1) as f64) * 100.0).round() / 100.0,
             "buttons": buttons.iter().map(|(_, t)| super::linelog::excerpt(t)).collect::<Vec<_>>(),
         }),
     );
-    true
+    read
+}
+
+/// A word read where a phone's buttons are: two letters at the least. Each of a phone's buttons has a word of more
+/// ("BACK", "SELECT", "EXIT", "SCROLL", "REMINDERS"), and so did each of Tesseract's misreadings of them that
+/// `sure_screen` took for a phone in this copy's tests ("SS", "TS DYNA", "BET PD BIC", "NTS / BACK BACK",
+/// "SEQ SCROLL"); a mark read off a scene ("|", "1", "-") is none.
+fn a_word_read(buttons: &[((u32, u32, u32, u32), String)]) -> bool {
+    buttons.iter().any(|(_, t)| t.split_whitespace().any(|w| w.chars().filter(|c| c.is_alphabetic()).count() >= 2))
 }
 
 /// Two boxes most of the smaller one in both (eight tenths): the screen as found now and as made steady (phone.rs
@@ -551,32 +573,128 @@ fn bubble_inside(f: &crate::frame::FrameData, r: (u32, u32, u32, u32)) -> crate:
     crate::screens::Rect { x: x + bw * INSIDE_X, y: y + bh * INSIDE_Y, w: bw * (1.0 - 2.0 * INSIDE_X), h: bh * (1.0 - 2.0 * INSIDE_Y) }
 }
 
-/// A bubble found in this frame, its translation up (engine.rs): its picture kept. Nothing with the fixes off.
+/// The letters of the bubble last found: the inside of its box (as `BUBBLE_AT`) and which of its cells have a letter
+/// in them (`letter_cells`), for the frames its search misses it — where its picture there changed with the scene
+/// behind it.
+static LETTERS_AT: Mutex<Option<(crate::screens::Rect, Vec<bool>)>> = Mutex::new(None);
+/// The bubble its letters last kept up (`bubble_still_there`), logged once a bubble.
+static LETTERS_LOGGED: Mutex<bool> = Mutex::new(false);
+
+/// The cells across and down the inside of a bubble's box, its letters in them: 3 × 4.4 px for the 12-18 notice at
+/// 720p (Kenton's, its inside 185 × 106), 2.5 × 3 for the 12-12 one at 1080p ("Couple mins!", 150 × 71).
+const CELLS_X: u32 = 60;
+const CELLS_Y: u32 = 24;
+/// A cell with a letter: its darkest pixel this much under the bubble's light (the inside's 80th percentile: the
+/// bubble's grey round its words). The notices' words are 90–120 under their grey, see-through over any scene.
+const INK_UNDER: i32 = 60;
+/// The fewest cells with a letter for a bubble's letters to be kept: 423 in the 12-18 notice, 340 in the 12-12 one.
+const FEWEST_LETTERS: usize = 20;
+/// The same letters: the cells with one now and when the bubble was found, this much of the cells with one in either
+/// (their Jaccard). Measured with the two notices as found against: the frames they were up in, over the scene behind
+/// them moving (the 12-18 one's 17 frames, a grey road, a yellow car and a house front: 0.946 at the least; the 12-12
+/// one's 21: 0.991); the stream's picture going from 720p to 1080p or 1440p and back under them, made here (0.767 to
+/// 0.928); and 690 other frames there (the two bundles' frames after their notice went, 12-01's, 12-12's and 12-18's
+/// frames — a phone up, its chats, the other notice, the map, scenes): 0.333 at the most.
+const LETTERS_SAME: f64 = 0.6;
+
+/// Which cells of the inside of a bubble's box (`r`, the picture's fractions) have a letter in them, row by row: a
+/// pixel in it `INK_UNDER` darker than the bubble's light there. None where the inside is under a cell a cell.
+fn letter_cells(f: &crate::frame::FrameData, r: &crate::screens::Rect) -> Option<Vec<bool>> {
+    let (fw, fh) = (f.w as f64, f.h as f64);
+    let (x0, y0) = ((r.x.max(0.0) * fw) as u32, (r.y.max(0.0) * fh) as u32);
+    let (x1, y1) = ((((r.x + r.w) * fw) as u32).min(f.w), (((r.y + r.h) * fh) as u32).min(f.h));
+    if x1 < x0 + CELLS_X || y1 < y0 + CELLS_Y || f.rgba.len() < (f.w as usize) * (f.h as usize) * 4 {
+        return None;
+    }
+    let luma = |x: u32, y: u32| {
+        let i = ((y * f.w + x) * 4) as usize;
+        ((f.rgba[i] as u32 * 3 + f.rgba[i + 1] as u32 * 6 + f.rgba[i + 2] as u32) / 10) as i32
+    };
+    let mut seen = [0u32; 256];
+    for y in y0..y1 {
+        for x in x0..x1 {
+            seen[luma(x, y) as usize] += 1;
+        }
+    }
+    let n = (x1 - x0) * (y1 - y0);
+    let (mut light, mut under) = (255i32, 0u32);
+    for (v, k) in seen.iter().enumerate() {
+        under += k;
+        if under * 5 >= n * 4 {
+            light = v as i32;
+            break;
+        }
+    }
+    let mut cells = Vec::with_capacity((CELLS_X * CELLS_Y) as usize);
+    for j in 0..CELLS_Y {
+        let ys = y0 + j * (y1 - y0) / CELLS_Y;
+        let ye = (y0 + (j + 1) * (y1 - y0) / CELLS_Y).max(ys + 1);
+        for i in 0..CELLS_X {
+            let xs = x0 + i * (x1 - x0) / CELLS_X;
+            let xe = (x0 + (i + 1) * (x1 - x0) / CELLS_X).max(xs + 1);
+            let darkest = (ys..ye).flat_map(|y| (xs..xe).map(move |x| (x, y))).map(|(x, y)| luma(x, y)).min().unwrap_or(255);
+            cells.push(light - darkest >= INK_UNDER);
+        }
+    }
+    Some(cells)
+}
+
+/// The cells with a letter now and then: what they share, of the cells with one in either.
+fn letters_alike(now: &[bool], then: &[bool]) -> f64 {
+    let both = now.iter().zip(then).filter(|(a, b)| **a && **b).count();
+    let either = now.iter().zip(then).filter(|(a, b)| **a || **b).count();
+    if either == 0 { 0.0 } else { both as f64 / either as f64 }
+}
+
+/// A bubble found in this frame, its translation up (engine.rs): its picture kept, and its letters. Nothing with the
+/// fixes off.
 pub fn bubble_found(f: &crate::frame::FrameData, rect: Option<(u32, u32, u32, u32)>) {
     let Some(r) = rect.filter(|_| xbox_pages::fixes()) else { return };
     contain::run(Part::Phone, || (), || {
         let inside = bubble_inside(f, r);
         let sig = crate::screens::region_sig(f, &inside);
+        let letters = letter_cells(f, &inside).filter(|c| c.iter().filter(|&&on| on).count() >= FEWEST_LETTERS);
+        *LETTERS_AT.lock().unwrap() = letters.map(|c| (inside.clone(), c));
         *BUBBLE_AT.lock().unwrap() = Some((inside, sig));
+        *LETTERS_LOGGED.lock().unwrap() = false;
     })
 }
 
 /// The bubble its search missed in this frame still in its place: the picture inside its box as when it was last
-/// found (screens.rs `region_same`, 2.0.3's own measure of a region unchanged: under 6). 2.0.3 puts a bubble away
-/// 300 ms after its search last found it (engine.rs), and its search finds the grey notice on an Xbox's stream in
-/// few frames (4 of the 23, the scene's light joined to it: FORK.md #33) — the translation went off and on every
-/// 0.3–0.6 s with the notice steady. Still there, it's seen, and put away 300 ms after it's gone (the notice's own
-/// fading took 0.3 s). False with the fixes off: 2.0.3's way.
+/// found (screens.rs `region_same`, 2.0.3's own measure of a region unchanged: under 6), or its letters there as then
+/// (`LETTERS_SAME` of the cells with one). 2.0.3 puts a bubble away 300 ms after its search last found it (engine.rs),
+/// and its search finds the grey notice on an Xbox's stream in few frames (4 of the 23, the scene's light joined to
+/// it: FORK.md #33) — the translation went off and on every 0.3–0.6 s with the notice steady. Still there, it's seen,
+/// and put away 300 ms after it's gone (the notice's own fading took 0.3 s). The notice is see-through: with the scene
+/// moving behind it, its picture there changes up to that measure's limit and past it — 12-18, Kenton's notice, a
+/// yellow car going by behind it: 4 to 6 against its first frame there from 05:34:53.99 to 55.24 (0 to 2 over the road
+/// before), and its translation went at 54.12 with the notice up for 2.4 s more — where its letters stayed as they
+/// were (0.946 alike at the least). False with the fixes off: 2.0.3's way.
 pub fn bubble_still_there(f: &crate::frame::FrameData) -> bool {
     if !xbox_pages::fixes() {
         return false;
     }
-    contain::run(Part::Phone, || false, || BUBBLE_AT.lock().unwrap().as_ref().is_some_and(|(r, sig)| crate::screens::region_same(f, r, sig)))
+    contain::run(Part::Phone, || false, || {
+        if BUBBLE_AT.lock().unwrap().as_ref().is_some_and(|(r, sig)| crate::screens::region_same(f, r, sig)) {
+            return true;
+        }
+        let alike = LETTERS_AT.lock().unwrap().as_ref().and_then(|(r, then)| letter_cells(f, r).map(|now| letters_alike(&now, then)));
+        let kept = alike.is_some_and(|a| a >= LETTERS_SAME);
+        if kept && super::linelog::on() {
+            let mut logged = LETTERS_LOGGED.lock().unwrap();
+            if !*logged {
+                *logged = true;
+                super::linelog::emit("bubble_letters", serde_json::json!({ "alike": (alike.unwrap_or(0.0) * 1000.0).round() / 1000.0 }));
+            }
+        }
+        kept
+    })
 }
 
-/// The bubble put away: its picture not kept.
+/// The bubble put away: its picture and letters not kept.
 pub fn bubble_gone() {
     *BUBBLE_AT.lock().unwrap() = None;
+    *LETTERS_AT.lock().unwrap() = None;
     *READ_AT.lock().unwrap() = None;
 }
 
@@ -698,13 +816,17 @@ mod tests {
     #[test]
     fn fork_a_screen_the_surest_search_finds_is_a_phone_with_its_buttons_unread() {
         // a phone's screen, white and 1.55 times as tall as wide, in a dark scene: 2.0.3's surest search finds it; its
-        // buttons read as the gravel round them was ("SS"), or not at all
+        // buttons read as the gravel round them was ("SS"), or as a phone's buttons that aren't 2.0.3's ("REMINDERS")
         let phone = scene(Some(((690, 185, 460, 715), [215, 214, 210])));
         let found = crate::phone::find_screen(&phone.rgba, phone.w, phone.h).expect("2.0.3's surest search finds the screen");
         assert_eq!(crate::phone::find_phone(&phone.rgba, phone.w, phone.h), Some(found), "find_phone's first search");
         xbox_pages::test_active(Some(true));
         assert!(is_phone(false, &words(&["SS"]), found, &phone, SHARP, false));
-        assert!(is_phone(false, &[], found, &phone, SHARP, false));
+        assert!(is_phone(false, &words(&["REMINDERS", "SELECT", "EXIT"]), found, &phone, SHARP, false));
+        // nothing read where its buttons are, or a mark only: no phone (12-18: 11 lights found so, none a phone)
+        assert!(!is_phone(false, &[], found, &phone, SHARP, false));
+        assert!(!is_phone(false, &words(&["|", "1"]), found, &phone, SHARP, false));
+        assert!(!is_phone(false, &words(&["  "]), found, &phone, SHARP, false));
         // (as made steady: the last box, a little bigger, round the one found now)
         let held = (found.0 - 6, found.1 - 6, found.2 + 12, found.3 + 12);
         assert!(is_phone(false, &words(&["TS DYNA"]), held, &phone, SHARP, false), "{held:?}");
@@ -1044,7 +1166,9 @@ mod tests {
         // (and not the surest search's word in a soft frame: a light with no text on it is as low)
         let phone = scene(Some(((690, 185, 460, 715), [215, 214, 210])));
         let found = crate::phone::find_screen(&phone.rgba, phone.w, phone.h).expect("2.0.3's surest search finds the screen");
-        assert!(is_phone(false, &[], found, &phone, SHARP, false), "its detail as 2.0.3 reads on: a phone");
+        // (its buttons misread, "SS": at the detail 2.0.3 reads on, a phone; in a soft frame, not)
+        assert!(is_phone(false, &words(&["SS"]), found, &phone, SHARP, false), "its detail as 2.0.3 reads on: a phone");
+        assert!(!is_phone(false, &words(&["SS"]), found, &phone, soft, false) && !is_phone(false, &words(&["SS"]), found, &phone, soft, true));
         assert!(!is_phone(false, &[], found, &phone, soft, false) && !is_phone(false, &[], found, &phone, soft, true));
         xbox_pages::test_active(None);
     }
@@ -1200,6 +1324,77 @@ mod tests {
         assert!(!bubble_still_there(&found));
         bubble_read(&found, bubble);
         assert!(!bubble_unmoved(&found, (1686, 936, 210, 120), Some(bubble)));
+        xbox_pages::test_active(None);
+    }
+
+    #[test]
+    fn fork_a_see_through_bubble_is_seen_by_its_letters_with_the_scene_moving_behind_it() {
+        // (12-18's notice, Kenton's, at 1080p: a grey a quarter see-through, four lines of dark words; `message` 1 its
+        // words, 2 another message's — its lines where the first one's gaps are; the picture `w` × `h`)
+        let frame = |w: u32, h: u32, scene: [u8; 3], message: u8| {
+            let s = w as f64 / 1920.0;
+            let (x0, y0, bw, bh) = ((1524.0 * s) as u32, (852.0 * s) as u32, (366.0 * s) as u32, (228.0 * s) as u32);
+            let mut rgba = vec![0u8; (w * h * 4) as usize];
+            for p in rgba.chunks_mut(4) {
+                p[..3].copy_from_slice(&scene);
+            }
+            if message > 0 {
+                for y in y0..y0 + bh {
+                    for x in x0..x0 + bw {
+                        let (u, v) = ((x - x0) as f64 / bw as f64, (y - y0) as f64 / bh as f64);
+                        let line = (v * 5.7 + if message == 2 { 0.45 } else { 0.0 }).fract();
+                        let words = (0.6..0.9).contains(&line) && (u * 30.0).fract() < 0.42 && (u * 30.0) as u32 % 6 != 5 && (0.08..0.92).contains(&u);
+                        let i = ((y * w + x) * 4) as usize;
+                        for c in 0..3 {
+                            rgba[i + c] = if words { 60 } else { ((196 * 3 + scene[c] as u32) / 4) as u8 };
+                        }
+                    }
+                }
+            }
+            crate::frame::FrameData { w, h, rgba, seq: 1 }
+        };
+        let bubble = (1524u32, 852u32, 366u32, 228u32);
+        let (road, car, house) = ([120u8, 120, 110], [230u8, 190, 40], [60u8, 50, 45]);
+        xbox_pages::test_active(Some(true));
+        bubble_gone();
+        let found = frame(1920, 1080, road, 1);
+        bubble_found(&found, Some(bubble));
+        // the car and the house behind it: 2.0.3's measure of its picture there says it changed; its letters, the same
+        let inside = bubble_inside(&found, bubble);
+        let sig = crate::screens::region_sig(&found, &inside);
+        for (name, scene) in [("a yellow car", car), ("a dark house front", house)] {
+            let now = frame(1920, 1080, scene, 1);
+            assert!(!crate::screens::region_same(&now, &inside, &sig), "{name}: its picture changed");
+            assert!(bubble_still_there(&now), "{name}: the notice steady, seen by its letters");
+        }
+        // (the stream's picture smaller or bigger under it: the same letters)
+        assert!(bubble_still_there(&frame(1280, 720, car, 1)), "at 720p");
+        assert!(bubble_still_there(&frame(2560, 1440, house, 1)), "at 1440p");
+        // gone, over any scene; another message there; a dark pattern where it was
+        for scene in [road, car, house] {
+            assert!(!bubble_still_there(&frame(1920, 1080, scene, 0)), "gone over {scene:?}");
+        }
+        assert!(!bubble_still_there(&frame(1920, 1080, road, 2)), "another message in its place");
+        let mut stripes = frame(1920, 1080, car, 0);
+        for y in 852..1080u32 {
+            for x in 1524..1890u32 {
+                if (x + y) % 16 < 5 {
+                    let i = ((y * 1920 + x) * 4) as usize;
+                    stripes.rgba[i..i + 3].copy_from_slice(&[40, 35, 30]);
+                }
+            }
+        }
+        assert!(!bubble_still_there(&stripes), "a car's grille where it was");
+        // put away: nothing kept; a notice with too few letters to tell (none here): its picture alone, as before
+        bubble_gone();
+        assert!(!bubble_still_there(&frame(1920, 1080, car, 1)), "put away");
+        bubble_found(&frame(1920, 1080, road, 0), Some(bubble));
+        assert!(LETTERS_AT.lock().unwrap().is_none(), "no letters: none kept");
+        bubble_gone();
+        // (the fixes off: 2.0.3's way)
+        xbox_pages::test_active(Some(false));
+        bubble_found(&found, Some(bubble));
+        assert!(!bubble_still_there(&frame(1920, 1080, car, 1)));
         xbox_pages::test_active(None);
     }
 }
