@@ -18,6 +18,7 @@ pub fn apply(data_dir: &std::path::Path, s: &settings::ForkSettings) {
     vi_translator_core::fork::subs_first::set_on(s.subtitles_first);
     vi_translator_core::fork::garbled::set_on(s.subtitles_misread_filter);
     vi_translator_core::fork::stack_top::set_on(s.subtitles_top_gone);
+    vi_translator_core::fork::reading_hold::set_on(s.subtitles_reading_hold);
     vi_translator_core::fork::evidence::set_on(s.evidence);
     crate::fork_sampler::configure(s.dialogue_sampler.then(|| data_dir.join(crate::fork_sampler::DIR)), s.dialogue_sampler_mb);
 }

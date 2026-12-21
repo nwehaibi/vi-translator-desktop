@@ -725,7 +725,11 @@ impl Presenter {
                     let end = self.ended.get(&(area.clone(), s.seq)).copied().or_else(|| self.pending.get(&area).filter(|p| p.0 > s.seq).map(|p| p.1));
                     end.is_some_and(|end| {
                         let lag = if self.follow { Duration::ZERO } else { s.shown_at.saturating_duration_since(s.en_start).min(MAX_LAG) };
-                        now >= end.max(s.shown_at) + lag.min(end.saturating_duration_since(s.en_start))
+                        let due = end.max(s.shown_at) + lag.min(end.saturating_duration_since(s.en_start));
+                        // fork: a dialogue line's Arabic up for its reading time on an Xbox, when no line waits to take its place; the
+                        // switch off, nothing but the switch read: the original's time, to the instant (fork/reading_hold.rs)
+                        let due = if crate::fork::reading_hold::on() && !self.pending.contains_key(&area) { crate::fork::reading_hold::due(&area, s.seq, s.shown_at, due) } else { due };
+                        now >= due
                     })
                 }
             };
@@ -952,6 +956,7 @@ fn present_loop(sink: Arc<dyn Sink>, rx: mpsc::Receiver<PMsg>, live: Arc<Live>) 
                             .iter()
                             .map(|(t, c)| if c.as_deref().is_some_and(|c| c.starts_with("icon:")) { "🎮" } else { t.as_str() })
                             .collect();
+                        if crate::fork::reading_hold::on() { crate::fork::reading_hold::shown(&area, seq, ar.trim()); } // fork: its reading time (fork/reading_hold.rs)
                         live.on_screen.lock().unwrap().insert(area.clone(), serde_json::json!({ "en": ev.en, "ar": ar.trim() }));
                         let took_down = hand_over(&live, &area, seq, serde_json::to_value(&ev).unwrap_or_default());
                         crate::live::push(&live, &area, &ev.en, &ev.en_segments, &ev.segments, ev.at);
@@ -1269,6 +1274,66 @@ mod presenter_tests {
         assert_eq!(p.tick(t + ms(5501)), vec![Act::Hide { area: A.into() }]);
     }
 
+    /// fork: on an Xbox, a subtitle's Arabic up for its reading time once its English left with nothing in its place
+    /// (fork/reading_hold.rs) — the next line still up the moment it's ready, a newer line read ending the hold, a page
+    /// clearing it at once; and as before on any other source.
+    #[test]
+    fn fork_a_dialogue_line_stays_its_reading_time_and_never_holds_the_next_one_up() {
+        use crate::fork::reading_hold::{CAP_MS, GRACE_MS, MS_PER_CHAR, sent, shown};
+        const H: &str = "fork-hold-presenter-test"; // (an area of its own: other tests' threads use theirs)
+        crate::fork::xbox_pages::test_xbox(Some(true));
+        crate::fork::reading_hold::test_on(Some(true));
+        let t = Instant::now();
+        let mut p = Presenter { follow: true, ..Presenter::default() };
+        let show = |p: &mut Presenter, seq: u64, at: u64, ar: &str| {
+            sent(H, seq, true, t + ms(at));
+            p.ready_now(H, seq, t + ms(at));
+            assert_eq!(p.tick(t + ms(at)), vec![Act::Show { area: H.into(), seq }]);
+            shown(H, seq, ar); // (as present_loop tells it when it shows the line)
+        };
+        // a line of 30 characters (2010 ms to read) up at 0.1 s, its English gone at 0.9 s: up until 2.11 s
+        show(&mut p, 1, 100, &"ب".repeat(30));
+        p.ended(H, 1, t + ms(900));
+        assert!(p.tick(t + ms(901)).is_empty(), "not gone with its English");
+        assert!(p.tick(t + ms(100 + 30 * MS_PER_CHAR - 1)).is_empty());
+        assert_eq!(p.tick(t + ms(100 + 30 * MS_PER_CHAR)), vec![Act::Hide { area: H.into() }]);
+        // a long one (60 characters: 4020 ms): CAP_MS after its English at the most
+        show(&mut p, 2, 3000, &"ب".repeat(60));
+        p.ended(H, 2, t + ms(3500));
+        assert!(p.tick(t + ms(3500 + CAP_MS - 1)).is_empty());
+        assert_eq!(p.tick(t + ms(3500 + CAP_MS)), vec![Act::Hide { area: H.into() }]);
+        // held, and the next line ready: up at once, as before (never waits for the hold)
+        show(&mut p, 3, 6000, &"ب".repeat(60));
+        p.ended(H, 3, t + ms(6100));
+        assert!(p.tick(t + ms(6150)).is_empty());
+        show(&mut p, 4, 6200, "نعم.");
+        // (that one, 4 characters: MIN_MS to read) held, and a newer line read, its English up since 6.4 s, its
+        // translation not come: GRACE_MS after that English appeared at the most
+        p.ended(H, 4, t + ms(6300));
+        assert!(p.tick(t + ms(6300)).is_empty());
+        sent(H, 5, true, t + ms(6400));
+        assert!(p.tick(t + ms(6400 + GRACE_MS - 1)).is_empty());
+        assert_eq!(p.tick(t + ms(6400 + GRACE_MS)), vec![Act::Hide { area: H.into() }]);
+        // (and one read later than that after its English appeared: gone the moment it's read)
+        show(&mut p, 6, 7000, "نعم.");
+        p.ended(H, 6, t + ms(7100));
+        assert!(p.tick(t + ms(7400)).is_empty());
+        sent(H, 7, true, t + ms(7150)); // (read at 7.4 s, its English up since 7.15 s)
+        assert_eq!(p.tick(t + ms(7400)), vec![Act::Hide { area: H.into() }]);
+        // held, and a page takes over: everything down at once
+        show(&mut p, 8, 9000, &"ب".repeat(40));
+        p.ended(H, 8, t + ms(9100));
+        assert!(p.tick(t + ms(9200)).is_empty());
+        assert_eq!(p.clear_all(8), vec![Act::Hide { area: H.into() }]);
+        // another source: gone with its English, as the original has it
+        crate::fork::xbox_pages::test_xbox(Some(false));
+        show(&mut p, 9, 12000, &"ب".repeat(40));
+        p.ended(H, 9, t + ms(12500));
+        assert_eq!(p.tick(t + ms(12500)), vec![Act::Hide { area: H.into() }]);
+        crate::fork::xbox_pages::test_xbox(None);
+        crate::fork::reading_hold::test_on(None);
+    }
+
     #[test]
     fn stacked_lines_replace_the_block_at_once() {
         let t = Instant::now();
@@ -1284,6 +1349,192 @@ mod presenter_tests {
         p.ended(A, 2, t + ms(4000));
         p.ready(A, 3, t + ms(4000));
         assert!(p.tick(t + ms(4010)).is_empty());
+    }
+
+    /// fork: a made-up run of an Xbox's dialogue through the presenter, as the reading and present_loop drive it (for
+    /// the reading hold's tests: fork/reading_hold.rs): 400 subtitle lines (they stack: a translation replacing the
+    /// block up at once half the time) and 60 instructions, each read 20–300 ms after its English appeared, a memory
+    /// line's translation ready 5–60 ms after that and the translator's 300–700, its English replaced by the next or
+    /// gone (told 70–110 ms after it was last seen), a page taking over now and then; the presenter looked at every 20 ms
+    /// and after each moment's messages, as present_loop does. Every act with its instant (ms from the start), a
+    /// moment's acts in a set order (the presenter's own is a hash map's). `read`: told of each line read (its area, seq,
+    /// whether its area stacks, when its English appeared), as the reading tells the reading hold; `up`: of each line
+    /// up (area, seq, its Arabic), as present_loop tells it.
+    fn fork_made_up_run(read: &mut dyn FnMut(&str, u64, bool, Instant), up: &mut dyn FnMut(&str, u64, &str)) -> Vec<String> {
+        const SUBS: &str = "fork-run-subtitles";
+        const INSTR: &str = "fork-run-instructions";
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut rnd = move |lo: u64, hi: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            lo + state % (hi - lo + 1)
+        };
+        struct Line {
+            area: &'static str,
+            start: u64,
+            end: u64,
+            replaced: bool,
+            read: u64,
+            ready: u64,
+            now: bool,
+            ar: String,
+            seq: u64,
+        }
+        let mut lines = Vec::new();
+        for (area, n, gap_max) in [(SUBS, 400u64, 2500u64), (INSTR, 60, 12_000)] {
+            let mut at = rnd(0, 2000);
+            for _ in 0..n {
+                let long = rnd(250, 4500);
+                let replaced = area == SUBS && rnd(0, 2) == 0;
+                let read = at + rnd(20, 300).min(long - 10);
+                let ready = read + if rnd(0, 9) < 7 { rnd(5, 60) } else { rnd(300, 700) };
+                let now = area == SUBS && rnd(0, 1) == 0;
+                let ar = "ب".repeat(rnd(2, 90) as usize);
+                lines.push(Line { area, start: at, end: at + long, replaced, read, ready, now, ar, seq: 0 });
+                at += long + if replaced { 0 } else { rnd(120, gap_max) };
+            }
+        }
+        // (seqs as the reading gives them: in the order the lines were read)
+        let mut order: Vec<usize> = (0..lines.len()).collect();
+        order.sort_by_key(|&i| (lines[i].read, lines[i].area));
+        for (n, &i) in order.iter().enumerate() {
+            lines[i].seq = n as u64 + 1;
+        }
+        enum Ev {
+            Read(usize),
+            Ended(usize, u64),
+            Ready(usize),
+            Page,
+        }
+        // (ms, its order in the moment, a tiebreak, the event)
+        let mut evs: Vec<(u64, u8, u64, Ev)> = Vec::new();
+        for i in 0..lines.len() {
+            let l = &lines[i];
+            evs.push((l.read, 1, l.seq, Ev::Read(i)));
+            evs.push((l.ready, 2, l.seq, Ev::Ready(i)));
+            match lines.get(i + 1).filter(|n| n.area == l.area) {
+                // (replaced: it ended when the next appeared, told when that one's read)
+                Some(n) if l.replaced => evs.push((n.read, 0, l.seq, Ev::Ended(i, n.start))),
+                _ => evs.push((l.end + rnd(70, 110), 0, l.seq, Ev::Ended(i, l.end))),
+            }
+        }
+        let last = evs.iter().map(|e| e.0).max().unwrap_or(0);
+        let mut at = rnd(20_000, 60_000);
+        while at < last {
+            evs.push((at, 3, 0, Ev::Page));
+            at += rnd(20_000, 60_000);
+        }
+        evs.sort_by_key(|e| (e.0, e.1, e.2));
+        let t = Instant::now();
+        let mut p = Presenter { follow: true, ..Presenter::default() };
+        let mut out = Vec::new();
+        let mut note = |at: u64, mut acts: Vec<Act>, up: &mut dyn FnMut(&str, u64, &str)| {
+            let mut said: Vec<String> = acts
+                .drain(..)
+                .map(|a| match a {
+                    Act::Show { area, seq } => {
+                        let l = lines.iter().find(|l| l.seq == seq).expect("a line read");
+                        up(&area, seq, &l.ar);
+                        format!("{at} show {area} {seq}")
+                    }
+                    Act::Hide { area } => format!("{at} hide {area}"),
+                })
+                .collect();
+            said.sort();
+            out.extend(said);
+        };
+        let (mut tick, mut k) = (0u64, 0usize);
+        let mut read_upto = 0u64;
+        while k < evs.len() || tick <= last + 10_000 {
+            let next = evs.get(k).map_or(u64::MAX, |e| e.0);
+            if tick < next {
+                let acts = p.tick(t + ms(tick));
+                note(tick, acts, &mut *up);
+                tick += 20;
+                continue;
+            }
+            // (a moment's messages, then the presenter looked at)
+            let mut acts = Vec::new();
+            while let Some((_, _, _, ev)) = evs.get(k).filter(|e| e.0 == next) {
+                match *ev {
+                    Ev::Read(i) => {
+                        let l = &lines[i];
+                        read_upto = read_upto.max(l.seq);
+                        read(l.area, l.seq, l.area == SUBS, t + ms(l.start));
+                    }
+                    Ev::Ended(i, at) => p.ended(lines[i].area, lines[i].seq, t + ms(at)),
+                    Ev::Ready(i) => {
+                        let l = &lines[i];
+                        let _ = if l.now { p.ready_now(l.area, l.seq, t + ms(l.start)) } else { p.ready(l.area, l.seq, t + ms(l.start)) };
+                    }
+                    Ev::Page => acts.extend(p.clear_all(read_upto)),
+                }
+                k += 1;
+            }
+            acts.extend(p.tick(t + ms(next)));
+            note(next, acts, &mut *up);
+            if tick == next {
+                tick += 20; // (looked at already)
+            }
+        }
+        out
+    }
+
+    /// fork: a run's acts as one number (FNV-1a), to hold them against the same run's on another build.
+    fn fork_digest(acts: &[String]) -> u64 {
+        acts.join("\n").bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
+    }
+
+    /// fork: the reading hold off (fork/reading_hold.rs), the presenter does what 9a05cff's does, act for act and ms for
+    /// ms, on the made-up run of an Xbox's dialogue (`fork_made_up_run`): its 918 acts the ones 9a05cff's presenter gave
+    /// for the same run (their digest, taken on 9a05cff with this same run, the hold's calls not there). On: the same
+    /// lines go up at the same instants, the instructions go as before, and only subtitles go later (or straight into the
+    /// next line), CAP_MS and a look later at the most.
+    #[test]
+    fn fork_the_reading_hold_off_the_presenter_acts_as_9a05cffs() {
+        use crate::fork::reading_hold as hold;
+        crate::fork::xbox_pages::test_xbox(Some(true));
+        let run = |on: bool| {
+            hold::test_on(Some(on));
+            // (its calls as the reading and present_loop make them)
+            fork_made_up_run(&mut |a, s, st, at| if hold::on() { hold::sent(a, s, st, at) }, &mut |a, s, ar| if hold::on() { hold::shown(a, s, ar) })
+        };
+        let off = run(false);
+        let on = run(true);
+        hold::test_on(None);
+        crate::fork::xbox_pages::test_xbox(None);
+        assert_eq!((off.len(), fork_digest(&off)), (918, 0x7f5e_8ad6_1c18_21b9), "the hold off: 9a05cff's acts");
+        let of = |acts: &[String], what: &str| acts.iter().filter(|a| a.contains(what)).cloned().collect::<Vec<_>>();
+        assert_eq!(of(&on, " show "), of(&off, " show "), "the same lines up at the same instants");
+        assert_eq!(of(&on, " fork-run-instructions"), of(&off, " fork-run-instructions"), "the instructions as before");
+        // (each subtitle line's time down: its area's next act after it went up)
+        let downs = |acts: &[String]| {
+            let (mut out, mut up) = (Vec::new(), None);
+            for w in acts.iter().map(|a| a.split(' ').collect::<Vec<_>>()).filter(|w| w[2] == "fork-run-subtitles") {
+                let at: u64 = w[0].parse().unwrap();
+                if let Some(seq) = up.take() {
+                    out.push((seq, at));
+                }
+                if w[1] == "show" {
+                    up = Some(w[3].to_string());
+                }
+            }
+            out
+        };
+        let (d_off, d_on) = (downs(&off), downs(&on));
+        assert_eq!(d_off.len(), d_on.len());
+        let mut held = Vec::new();
+        for ((s0, t0), (s1, t1)) in d_off.iter().zip(&d_on) {
+            assert_eq!(s0, s1);
+            assert!(t1 >= t0 && t1 - t0 <= hold::CAP_MS + 20, "line {s0}: down at {t0} ms off, at {t1} on");
+            if t1 > t0 {
+                held.push(t1 - t0);
+            }
+        }
+        held.sort_unstable();
+        assert!(held.len() > 50, "the run holds lines: {}", held.len());
+        println!("fork: the hold on, {} of {} subtitle lines held, longer by p50 {} ms, max {} ms", held.len(), d_on.len(), held[held.len() / 2], held[held.len() - 1]);
     }
 }
 
@@ -3168,6 +3419,7 @@ impl Reader {
                         latest.lock().unwrap().insert(area.id.clone(), seq_counter);
                         // the previous English line ended when this one appeared
                         let en_start = if recolor { st.current_start.unwrap_or(now) } else { st.candidate_since.unwrap_or(now) };
+                        if crate::fork::reading_hold::on() { crate::fork::reading_hold::sent(&area.id, seq_counter, stacks, en_start); } // fork: a newer line read ends the one up's reading hold (fork/reading_hold.rs)
                         // (stacked lines: the block up isn't over, a line joined or left it; the new block's
                         // translation replaces it as soon as it's ready, not a blank meanwhile)
                         // (lines all new, none of the ones up still there: those end now, not stay until

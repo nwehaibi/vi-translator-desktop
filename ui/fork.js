@@ -10,7 +10,8 @@
 //   app's own window with Microsoft's player): its switch, the stream's own size and the picture the
 //   reading gets after the cut, told apart, and what was checked (src-tauri's fork_picture.rs);
 // - Game pages → "Game pages on Xbox (this copy)", above the game's own switches: the switch of this copy's
-//   Xbox layer over the game's pages script (core's fork/xbox_pages.rs), and whether the source is an Xbox;
+//   Xbox layer over the game's pages script (core's fork/xbox_pages.rs), and whether the source is an Xbox; with
+//   this copy's dialogue switches under it (the reading hold's next to the quick clear's: core's fork/reading_hold.rs);
 // - "Measurement (this copy)" again: the evidence recorder for field tests (src-tauri's fork_evidence.rs), the dialogue
 //   sampler (src-tauri's fork_sampler.rs: its switch, its storage limit, its folder and what it has saved) and the
 //   original's own frame saver (Debugging's "Save frames to disk", driven through its own controls).
@@ -41,6 +42,9 @@
         "عربية كل خيار يسار الخيار مباشرة مع زره، والحوارات تُقرأ كالمعتاد. على Xbox فقط، مع تفعيل صفحات اللعبة على Xbox.",
       "A vehicle's card (access, security, tracker…)": "بطاقة المركبة (الوصول، والأمان، والتتبع…)",
       "The dialogue's Arabic gone with its English (Clear after itself)": "إخفاء ترجمة الحوار مع اختفاء الإنجليزية (Clear after نفسه)",
+      "The dialogue's Arabic kept up for its reading time": "مهلة قراءة الحوار: تبقى الترجمة حتى تُقرأ",
+      "On an Xbox: when a subtitle's English goes and no line takes its place, its Arabic stays until it has been up long enough to read (15 characters a second, 1 s at the least), at most 1.5 s after the English went. The next line still goes up the moment it's ready, and a page still clears it at once. Off: it goes with its English, exactly as in the version before (9a05cff).":
+        "على Xbox: حين تختفي إنجليزية سطر الحوار ولا يحل محله سطر آخر، تبقى ترجمته حتى يمضي وقت يكفي لقراءتها (15 حرفًا في الثانية، وثانية واحدة على الأقل)، وبحد أقصى 1.5 ثانية بعد اختفاء الإنجليزية. السطر التالي يظهر فور جاهزيته كما كان، وأي صفحة تمسحها فورًا. أطفئه لتختفي الترجمة مع الإنجليزية تمامًا كما في الإصدار السابق (9a05cff).",
       "Read the dialogue first on each frame (before the pages and the phone)": "قراءة الحوار أولًا في كل إطار (قبل فحص الصفحات والجوال)",
       "Off by default. On an Xbox: a new subtitle is read before the game's pages, the phone and the help box are looked for on the same frame, so its Arabic comes sooner; never while a page is up. Where the subtitles' area holds other text (a vehicle's card, a menu), the phone, the help box and the pause menu come later: leave it off unless trying it.":
         "مطفأ افتراضيًا. على Xbox: يُقرأ سطر الحوار الجديد قبل فحص صفحات اللعبة والجوال وصندوق المساعدة في الإطار نفسه، فتصل عربيته أسرع، ولا يحدث ذلك ما دامت صفحة ظاهرة. لكن حين يكون في منطقة الحوار نص آخر، كبطاقة مركبة أو قائمة، تتأخر ترجمة الجوال وصندوق المساعدة وقائمة الإيقاف. أبقه مطفأً إلا للتجربة.",
@@ -493,7 +497,7 @@
     sec.id = "fork-xbox-pages";
     form.before(sec);
     sec.addEventListener("change", async (e) => {
-      const key = e.target.closest("#fork-xbox-pages-on") ? "xbox_pages" : e.target.closest("#fork-xbox-fixes-off") ? "xbox_fixes_off" : e.target.closest("#fork-xbox-prompts") ? "xbox_prompts" : e.target.closest("#fork-xbox-vehicle") ? "xbox_vehicle" : e.target.closest("#fork-xbox-quick-clear") ? "subtitles_quick_clear" : e.target.closest("#fork-xbox-subs-first") ? "subtitles_first" : e.target.closest("#fork-xbox-misread") ? "subtitles_misread_filter" : e.target.closest("#fork-xbox-top-gone") ? "subtitles_top_gone" : null;
+      const key = e.target.closest("#fork-xbox-pages-on") ? "xbox_pages" : e.target.closest("#fork-xbox-fixes-off") ? "xbox_fixes_off" : e.target.closest("#fork-xbox-prompts") ? "xbox_prompts" : e.target.closest("#fork-xbox-vehicle") ? "xbox_vehicle" : e.target.closest("#fork-xbox-quick-clear") ? "subtitles_quick_clear" : e.target.closest("#fork-xbox-reading-hold") ? "subtitles_reading_hold" : e.target.closest("#fork-xbox-subs-first") ? "subtitles_first" : e.target.closest("#fork-xbox-misread") ? "subtitles_misread_filter" : e.target.closest("#fork-xbox-top-gone") ? "subtitles_top_gone" : null;
       if (!key) return;
       try {
         settings = await invoke("fork_settings_set", { value: { ...(settings || (await load()) || {}), [key]: e.target.checked } });
@@ -524,6 +528,8 @@
         <div class="muted small" style="margin:-6px 0 0">${esc(t("The card shown over BACK when a vehicle is looked at: drawn again just left of the game's, its titles and values translated, the vehicle's name and its icons as the game has them."))}</div>
         <label class="check look-sub"><input type="checkbox" id="fork-xbox-quick-clear" data-keep ${s.subtitles_quick_clear !== false ? "checked" : ""}/> ${esc(t("The dialogue's Arabic gone with its English (Clear after itself)"))}</label>
         <div class="muted small" style="margin:-6px 0 0">${esc(t("On an Xbox: a subtitle's Arabic goes once its English has been missing for Clear after, as set in Timing, not after the developer's floor of 250 ms, which kept it up about three reading passes after its English had gone. Turn it off if a subtitle's Arabic goes off and comes back while its English is still up: the developer's floor again."))}</div>
+        <label class="check look-sub"><input type="checkbox" id="fork-xbox-reading-hold" data-keep ${s.subtitles_reading_hold !== false ? "checked" : ""}/> ${esc(t("The dialogue's Arabic kept up for its reading time"))}</label>
+        <div class="muted small" style="margin:-6px 0 0">${esc(t("On an Xbox: when a subtitle's English goes and no line takes its place, its Arabic stays until it has been up long enough to read (15 characters a second, 1 s at the least), at most 1.5 s after the English went. The next line still goes up the moment it's ready, and a page still clears it at once. Off: it goes with its English, exactly as in the version before (9a05cff)."))}</div>
         <label class="check look-sub"><input type="checkbox" id="fork-xbox-subs-first" data-keep ${s.subtitles_first === true ? "checked" : ""}/> ${esc(t("Read the dialogue first on each frame (before the pages and the phone)"))}</label>
         <div class="muted small" style="margin:-6px 0 0">${esc(t("Off by default. On an Xbox: a new subtitle is read before the game's pages, the phone and the help box are looked for on the same frame, so its Arabic comes sooner; never while a page is up. Where the subtitles' area holds other text (a vehicle's card, a menu), the phone, the help box and the pause menu come later: leave it off unless trying it."))}</div>
         <label class="check look-sub"><input type="checkbox" id="fork-xbox-misread" data-keep ${s.subtitles_misread_filter !== false ? "checked" : ""}/> ${esc(t("Leave misread dialogue lines out"))}</label>

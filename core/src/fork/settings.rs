@@ -60,6 +60,10 @@ pub struct ForkSettings {
     /// up at once, not the block still up by the original's rules (its top speaker's name faded out, a word of it not
     /// read: fork/stack_top.rs). On by default; off: the original's rules.
     pub subtitles_top_gone: bool,
+    /// On an Xbox: a subtitle's Arabic up for its reading time once its English left with nothing in its place (at
+    /// most 1.5 s after it; the next line and a page take its place at once, as before: fork/reading_hold.rs). On by
+    /// default; off: it goes with its English.
+    pub subtitles_reading_hold: bool,
     /// The dialogue sampler (src-tauri's fork_sampler.rs): a gray picture of the dialogue region of the frames captured,
     /// whenever it changed (at most every 150 ms), in `dialogue-samples` in the data folder, to measure what was on screen
     /// against what the app translated. Off: nothing taken.
@@ -84,6 +88,7 @@ impl Default for ForkSettings {
             subtitles_first: false,
             subtitles_misread_filter: true,
             subtitles_top_gone: true,
+            subtitles_reading_hold: true,
             dialogue_sampler: false,
             dialogue_sampler_mb: 3072,
         }

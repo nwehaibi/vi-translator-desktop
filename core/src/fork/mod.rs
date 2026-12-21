@@ -55,6 +55,8 @@
 //! - `stack_top`: a stacked subtitle block a line of which left a new block on an Xbox, not the block still up by the
 //!   original's rules (its top speaker's name faded out: 12-18's 274; a word not read: its 169), on by default, with its
 //!   switch;
+//! - `reading_hold`: a subtitle's Arabic up for its reading time on an Xbox once its English left with nothing in its
+//!   place (at most 1.5 s after it; the next line and a page as before), with its switch;
 //! - `evidence`: evidence for the field tests (the state each TV is sent, a page's checks, the phone's pieces
 //!   as read, in the measurement log; a moment marked, its frames and states saved by the app).
 
@@ -73,6 +75,7 @@ pub mod phone_fix;
 pub mod presence;
 pub mod quick_clear;
 pub mod read_safe;
+pub mod reading_hold;
 pub mod settings;
 pub mod stack_top;
 pub mod subs_first;

@@ -17,7 +17,9 @@
 //   apart; "all checked" only when the app says so — a check that couldn't be made is said; a part of the
 //   window chosen by hand turns it off (the window keeping its size);
 // - the dialogue sampler (fork_sampler.rs): off by default, its switch and limit saved, its folder asked for, what it saved
-//   said under it.
+//   said under it;
+// - Game pages → the Xbox layer's switch above the game's own, and the dialogue's reading hold (fork/reading_hold.rs) on
+//   by default right under the quick clear's switch, saved off when turned off.
 //
 //   node .fork/tests/ui-release.cjs <fixture.json>
 // fixture.json: `cargo run -q --manifest-path core/Cargo.toml --example fork_window_fixture` (the app's default
@@ -249,6 +251,21 @@ async function run(browser, { dev, lang, update = null, source = "" }) {
     .then(() => true)
     .catch(() => false);
   check(xpSaved, `${label}: the switch saves the game pages on Xbox setting`);
+  // the dialogue's reading hold (fork-settings.json: subtitles_reading_hold): on by default, right under the quick
+  // clear's switch and its note, and turned off it saves off
+  const rh = await page.evaluate(() => {
+    const box = document.getElementById("fork-xbox-reading-hold"), qc = document.getElementById("fork-xbox-quick-clear");
+    const qcLabel = qc && qc.closest("label"), rhLabel = box && box.closest("label");
+    const under = !!qcLabel && !!rhLabel && !!qcLabel.nextElementSibling && qcLabel.nextElementSibling.nextElementSibling === rhLabel;
+    return { n: document.querySelectorAll("#fork-xbox-reading-hold").length, on: !!box && box.checked, under };
+  });
+  check(rh.n === 1 && rh.on && rh.under, `${label}: the dialogue's reading hold switch is there once, on by default, right under the quick clear's`);
+  await page.click("#fork-xbox-reading-hold", { timeout: 3000 }).catch(() => {});
+  const rhSaved = await page
+    .waitForFunction(() => window.__calls.some((c) => c[0] === "fork_settings_set" && c[1] && c[1].value && c[1].value.subtitles_reading_hold === false), null, { timeout: 5000 })
+    .then(() => true)
+    .catch(() => false);
+  check(rhSaved, `${label}: the reading hold switch saves it off`);
   const forkErrors = errors.filter((e) => e.includes("fork.js"));
   check(forkErrors.length === 0, `${label}: no error from the fork's script${forkErrors.length ? ": " + forkErrors.join(" | ") : ""}`);
   for (const e of errors.filter((e) => !e.includes("fork.js"))) console.log(`     (the window, with this stand-in for the app: ${e})`);
